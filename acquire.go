@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// Config describes an active file and its archive policies. This checkpoint
-// supports append-only operation and requires the archive options to be zero.
+// Config describes an active file and its archive policies. MaxBytes sets the
+// pre-write rotation threshold. Zero disables automatic rotation.
+// Retention and Gzip must remain zero until their respective milestones.
 type Config struct {
 	Filename  string
 	MaxBytes  int64
@@ -46,29 +47,53 @@ func acquire(config Config, open func(string, int, fs.FileMode) (activeFile, err
 	if err != nil {
 		return nil, "", 0, err
 	}
+	before, err := activeIdentity(path)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if err := recoverArchives(path, before); err != nil {
+		return nil, "", 0, err
+	}
+	file, size, err := openActive(path, before, open)
+	return file, path, size, err
+}
+
+func activeIdentity(path string) (fs.FileInfo, error) {
 	before, err := os.Lstat(path)
-	flags := os.O_WRONLY | os.O_APPEND
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		flags |= os.O_CREATE | os.O_EXCL
+		return nil, nil
 	case err != nil:
-		return nil, "", 0, err
+		return nil, err
 	case !before.Mode().IsRegular():
-		return nil, "", 0, pathError("open", path, fs.ErrInvalid)
-	// Windows can load an Lstat result's file ID on the first SameFile call.
-	// Resolve it now so the later comparison uses the pre-open identity.
-	case runtime.GOOS == "windows" && !os.SameFile(before, before):
-		return nil, "", 0, pathError("open", path, fmt.Errorf("%w: cannot resolve active file identity", fs.ErrInvalid))
+		return nil, pathError("open", path, fs.ErrInvalid)
+	}
+	return captureIdentity(path, before)
+}
+
+// Windows can load an Lstat result's file ID on the first SameFile call.
+// Resolve it before another operation can rebind the path.
+func captureIdentity(path string, info fs.FileInfo) (fs.FileInfo, error) {
+	if runtime.GOOS == "windows" && !os.SameFile(info, info) {
+		return nil, pathError("stat", path, fmt.Errorf("%w: cannot resolve file identity", fs.ErrInvalid))
+	}
+	return info, nil
+}
+
+func openActive(path string, before fs.FileInfo, open func(string, int, fs.FileMode) (activeFile, error)) (activeFile, int64, error) {
+	flags := os.O_WRONLY | os.O_APPEND
+	if before == nil {
+		flags |= os.O_CREATE | os.O_EXCL
 	}
 	file, err := open(path, flags, 0o600)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, 0, err
 	}
 	info, err := checkOpenedFile(path, file, before)
 	if err != nil {
-		return nil, "", 0, errors.Join(err, file.Close())
+		return nil, 0, errors.Join(err, file.Close())
 	}
-	return file, path, info.Size(), nil
+	return file, info.Size(), nil
 }
 
 func validateConfig(config Config) error {
@@ -80,8 +105,8 @@ func validateConfig(config Config) error {
 		return fmt.Errorf("%w: limits must be nonnegative", fs.ErrInvalid)
 	}
 	// Reject settings we cannot yet honor before acquiring or creating a file.
-	if config.MaxBytes != 0 || retention != (RetentionPolicy{}) || config.Gzip {
-		return fmt.Errorf("%w: rotation and archive policies are not available yet", fs.ErrInvalid)
+	if retention != (RetentionPolicy{}) || config.Gzip {
+		return fmt.Errorf("%w: retention and compression are not available yet", fs.ErrInvalid)
 	}
 	return nil
 }

@@ -1,6 +1,6 @@
 # Acceptance test matrix
 
-This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover append-only acquisition and lifecycle. The matrix retains the later archive and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
+This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover acquisition and lifecycle. GFS-05 covers raw rotation and recovery. The matrix retains later maintenance and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
 
 | Requirement | Cases and pass criteria | First gate |
 | --- | --- | --- |
@@ -35,3 +35,11 @@ A failing behavior must have a regression test that fails for the intended reaso
 
 Hosted results for the current branch are tracked separately from Linux cloud
 runs and Windows cross-vet. See [project status](STATUS.md).
+
+## GFS-05 rotation evidence
+
+| Requirements | Regression and fault coverage | Qualification |
+| --- | --- | --- |
+| GFS-R04–R06, GFS-R08 | Boundary and oversized writes, one segment per write, empty and manual rotation, terminal failed/closed states, bounded collision retries, root capacity, and sequence exhaustion. A pre-write rotation failure accepts zero bytes. | Retention at capacity is GFS-06. |
+| GFS-R09, GFS-R15 | No-replace collision with real hard links, injected sync, close, link, unlink and replacement failures, joined cleanup errors, and restart across five persisted namespace boundaries. Exact bytes are checked after recovery. | The subprocess tests leave the OS running. Filesystem metadata durability across power loss is outside this contract. |
+| GFS-R03, GFS-R10, GFS-R18 | Ambiguous aliases are preserved. Windows tests cover native sharing denial at unlink, recovery after the reader closes, and preservation of both names and the read-only attribute when recovery refuses to unlink. | Use the hosted native job outcomes for platform acceptance. The trusted-directory contract and broader filesystem qualification still apply. |

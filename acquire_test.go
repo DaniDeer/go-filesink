@@ -23,16 +23,15 @@ func TestAcquireInvalidConfig(t *testing.T) {
 	dir := testDir(t)
 	path := filepath.Join(dir, "active")
 	configs := map[string]Config{
-		"empty":            {},
-		"negative size":    {Filename: path, MaxBytes: -1},
-		"negative count":   {Filename: path, Retention: RetentionPolicy{MaxBackups: -1}},
-		"negative age":     {Filename: path, Retention: RetentionPolicy{MaxAge: -time.Second}},
-		"negative bytes":   {Filename: path, Retention: RetentionPolicy{MaxTotalBytes: -1}},
-		"rotation pending": {Filename: path, MaxBytes: 1},
-		"count pending":    {Filename: path, Retention: RetentionPolicy{MaxBackups: 1}},
-		"age pending":      {Filename: path, Retention: RetentionPolicy{MaxAge: time.Second}},
-		"bytes pending":    {Filename: path, Retention: RetentionPolicy{MaxTotalBytes: 1}},
-		"gzip pending":     {Filename: path, Gzip: true},
+		"empty":          {},
+		"negative size":  {Filename: path, MaxBytes: -1},
+		"negative count": {Filename: path, Retention: RetentionPolicy{MaxBackups: -1}},
+		"negative age":   {Filename: path, Retention: RetentionPolicy{MaxAge: -time.Second}},
+		"negative bytes": {Filename: path, Retention: RetentionPolicy{MaxTotalBytes: -1}},
+		"count pending":  {Filename: path, Retention: RetentionPolicy{MaxBackups: 1}},
+		"age pending":    {Filename: path, Retention: RetentionPolicy{MaxAge: time.Second}},
+		"bytes pending":  {Filename: path, Retention: RetentionPolicy{MaxTotalBytes: 1}},
+		"gzip pending":   {Filename: path, Gzip: true},
 	}
 	for name, config := range configs {
 		t.Run(name, func(t *testing.T) {
