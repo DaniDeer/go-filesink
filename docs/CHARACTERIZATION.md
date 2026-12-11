@@ -11,7 +11,7 @@ The benchmark runs used the default Go compiler and garbage collector
 settings. They did not use race instrumentation or flush filesystem caches.
 
 ```sh
-nix develop --no-update-lock-file --command +  env GOTOOLCHAIN=local go test -mod=readonly -run '^$' +  -bench '^BenchmarkFilesink$' -benchtime=150ms -count=5 -benchmem +  -cpu=4 -timeout=15m ./...
+nix develop --no-update-lock-file --command env GOTOOLCHAIN=local go test -mod=readonly -run '^$' -bench '^BenchmarkFilesink$' -benchtime=150ms -count=5 -benchmem -cpu=4 -timeout=15m ./...
 ```
 
 Each result is a Go benchmark mean for one repetition. Report the median
@@ -95,8 +95,8 @@ To repeat the RSS probe, build a standalone test binary. On Linux, GNU
 process for each repetition and vary the workload and size selectors.
 
 ```sh
-nix develop --no-update-lock-file --command +  env GOTOOLCHAIN=local go test -mod=readonly -c -o /tmp/filesink.test
-/usr/bin/time -v /tmp/filesink.test -test.run='^$' +  -test.bench='^BenchmarkFilesink$/^Gzip$/^1024KiB$' +  -test.benchtime=1x -test.cpu=4
+nix develop --no-update-lock-file --command env GOTOOLCHAIN=local go test -mod=readonly -c -o /tmp/filesink.test
+/usr/bin/time -v /tmp/filesink.test -test.run='^$' -test.bench='^BenchmarkFilesink$/^Gzip$/^1024KiB$' -test.benchtime=1x -test.cpu=4
 ```
 
 The measured gzip output occupied 65,579 bytes, 1,048,919 bytes, and

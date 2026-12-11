@@ -35,11 +35,10 @@ locked package build. Repeating bootstrap reuses the Nix store.
 | `verify-documentation.sh` | Markdown lint and offline local links, including anchors. |
 | `verify-native.sh` | Module integrity, build, vet and three race-enabled test runs with CGO. |
 
-The GFS-02 test imports the public package from an external test package and
-checks the native hard-link/no-replace prerequisite in an isolated temporary
-directory. There are no production statements to cover yet. Verify the three
-coverage artifacts exist for this revision. The release coverage target is at
-least 90%. CI has no numeric threshold at this checkpoint.
+The native hard-link probe checks no-replace publication in an isolated
+temporary directory. The race suite also exercises file ownership and the
+public API. The canonical gate verifies that the three coverage artifacts
+exist. CI reports coverage for comparison with the 90% release target.
 
 ## Native CI
 
@@ -49,9 +48,10 @@ macOS ARM64 use the pinned Go 1.26.12 release and check the actual OS,
 architecture and CGO readiness. A fifth job verifies Go 1.26.2 on Linux AMD64.
 All actions use full SHAs. Checkout credentials are not persisted, and workflow
 permissions are read-only. The runner labels and action tags were checked
-against their upstream definitions. Hosted executions and native filesystem
-fixtures outside cloud Linux AMD64 await an authorized run. Cross-vet and
-cross-system Nix evaluation provide static evidence.
+against their upstream definitions. See the
+[release acceptance record](RELEASE-READINESS.md) for native evidence and its
+filesystem scope. Cross-vet and cross-system Nix evaluation provide static
+evidence.
 
 ## Codex Cloud execution
 

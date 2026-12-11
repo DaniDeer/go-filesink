@@ -18,4 +18,6 @@ Each phase requires its own approval. GFS-01 is approved with the [recorded qual
 
 ## Recommended next task
 
-After the owner accepts GFS-02, authorize GFS-03. Start with failing acquisition tests for GFS-R01–R03, then implement configuration validation, regular-file append and exclusive creation using the approved ownership contract. Keep the Go 1.26.12 baseline and defer rotation, gzip, retention, and the license decision to their respective checkpoints.
+Review the [GFS-10 release acceptance record](RELEASE-READINESS.md) and resolve
+the owner-reserved license decision before public distribution. A release
+and [GFS-11 integration](GO-LOGX-HANDOFF.md) require separate owner approval.

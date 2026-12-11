@@ -2,10 +2,13 @@
 
 A Go file sink with explicit file ownership and byte acceptance. The core
 supports regular-file append, exclusive creation, synchronization, size-based
-and manual rotation, and concurrency-safe close. Call `Open` with `Config{Filename: path}`, write through
-the returned sink, and call `Sync` when synchronization is required before
-`Close`. The parent directory must already exist. The caller must control it and
-own the file across path aliases.
+and manual rotation, and concurrency-safe close. Call `Open` with
+`Config{Filename: path}` to acquire the active file immediately. On failure it
+returns a nil sink and an error. Use an existing, trusted local parent
+directory and a regular active file. Assign one owner across path aliases and
+leave directory mutations to that owner. Existing active bytes are preserved
+and new files are created exclusively. On Windows, use a drive-letter path
+and provide appropriate inherited ACLs.
 
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
 call `Rotate` explicitly. A write larger than the threshold can occupy an
@@ -13,20 +16,31 @@ entire segment. Archives are published as raw files under the sibling
 `.<basename>.filesink` directory. Rotation requires a representable archive
 directory and same-filesystem hard-link support. A valid active file can
 still be opened when its archive directory name exceeds the component limit.
-Explicit rotation fails without changing the active file. With automatic
-rotation enabled, the triggering write returns zero bytes and the error.
-Writes that fit the current segment can still proceed.
+If the archive directory cannot be represented, a nonempty rotation fails
+before changing the active file. With automatic rotation enabled, the
+triggering write returns zero bytes and the error. Writes that fit the
+current segment can still proceed.
 
 Configure `Config.Retention` to limit archive count, age, or bytes. Enable
 `Config.Gzip` to compress raw archives. Call `Maintain` explicitly to recover
 interrupted compression, compress when enabled, and apply retention to
 completed archives. Rotation publishes raw archives. Zero disables each
-retention limit.
+retention limit. Maintenance expires archives by age first, then removes
+the oldest sequences until the count and published-byte limits fit. Those
+limits apply after maintenance. Reserve space for the raw archive and the
+full staged gzip output during compression. A slow or full filesystem can
+delay maintenance and retain more data than the configured limits.
 
 Compression streams into an exclusive staging file and publishes a complete
 gzip member by a no-replace hard link. Recovery checks published bytes against
 surviving raw data before discarding the raw name. The recovery guarantee
 covers process interruption with the OS running.
+
+Use a local filesystem with stable file identities and same-filesystem
+hard links for rotation and gzip publication. UNC paths, arbitrary
+mount layouts, cross-process coordination, and hostile concurrent directory
+changes are outside the supported operating conditions. See the
+[release acceptance record](docs/RELEASE-READINESS.md).
 
 ## Use with structured logging
 
@@ -48,13 +62,20 @@ configured threshold, so a successful record stays in one segment. See the
 | --- | --- |
 | `Write` | Reports bytes accepted by the file API. Consider only the unaccepted suffix for a retry. |
 | `Sync` | Requests synchronization of the active file and reports the result. Directory metadata and power-loss durability are outside this guarantee. |
-| `Maintain` | Synchronously recovers interrupted compression, optionally compresses, then applies retention. An error stops the pass and preserves completed progress. |
+| `Rotate` | Syncs and publishes the nonempty active file as a raw archive, then creates the replacement. An empty active file stays in place. |
+| `Maintain` | Synchronously recovers interrupted compression, optionally compresses, then applies retention. It can block writes. An error stops the pass and preserves completed progress. |
 | `Close` | Releases the active handle once. Repeated calls return the original cleanup result. Synchronization and maintenance are explicit operations. |
 
 `slog.Logger` methods discard handler errors. If delivery errors matter,
 call `Handler.Handle` and check its result, or supply an `io.Writer` wrapper
 that observes and reports write errors through a separate destination.
 `Open`, `Sync`, `Maintain`, and `Close` return their own errors directly.
+Inspect wrapped causes with `errors.Is` and `errors.As`, including
+`*fs.PathError` where present. An error matching `filesink.ErrFailed`
+means the sink is terminally failed. Close it and investigate the cause
+before acquiring a replacement. A maintenance error on a live sink leaves
+the result of previously accepted writes intact. After close, operations
+other than repeated cleanup report `fs.ErrClosed`.
 
 Run `Maintain` after explicit rotation or on an application-owned schedule
 for automatic rotation. Choose the interval according to archive growth,
@@ -65,7 +86,8 @@ failed. Report cleanup errors separately from accepted writes.
 
 ## Development
 
-The canonical toolchain is Go 1.26.12 from the locked Nix flake. With Nix flakes
+The canonical toolchain is Go 1.26.12 from the locked Nix flake. The module
+minimum is Go 1.26.2, verified separately on Linux AMD64. With Nix flakes
 enabled, run this command from the repository root.
 
 ```sh
