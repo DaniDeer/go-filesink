@@ -55,6 +55,10 @@ func acquire(config Config, open func(string, int, fs.FileMode) (activeFile, err
 		return nil, "", 0, err
 	case !before.Mode().IsRegular():
 		return nil, "", 0, pathError("open", path, fs.ErrInvalid)
+	// Windows can load an Lstat result's file ID on the first SameFile call.
+	// Resolve it now so the later comparison uses the pre-open identity.
+	case runtime.GOOS == "windows" && !os.SameFile(before, before):
+		return nil, "", 0, pathError("open", path, fmt.Errorf("%w: cannot resolve active file identity", fs.ErrInvalid))
 	}
 	file, err := open(path, flags, 0o600)
 	if err != nil {

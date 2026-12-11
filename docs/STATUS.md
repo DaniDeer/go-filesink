@@ -31,13 +31,17 @@
   and termination after synchronization with the OS still running.
 - All six canonical Nix gates passed on Linux AMD64 with Go 1.26.12.
   The race suite ran three times without local skips. Statement coverage was
-  94.1% for the current package. Linux and Windows build-context vulnerability
+  93.2% for the current package. Linux and Windows build-context vulnerability
   scans reported zero reachable findings. The Go 1.26.2 Linux AMD64 build,
   vet, and race suite also passed independently.
 - The existing native workflow runs these tests on Linux AMD64/ARM64, Windows
   AMD64 and macOS ARM64. Hosted outcomes for this branch are separate from
-  local evidence. Windows native ACL and reparse-point qualification and all
-  rotation and archive acceptance checks remain outstanding.
+  local evidence. The first Windows run exposed lazy file ID resolution in
+  Go's Windows `Lstat` result. Acquisition now resolves the ID before opening
+  for append. The replacement regression checks that the rejected handle
+  closes and that both files retain their bytes. Broader Windows ACL and
+  reparse-point qualification and all rotation acceptance checks remain
+  outstanding.
 
 See the [acceptance matrix](ACCEPTANCE.md) for traceability. The next
 implementation milestone is GFS-05, after review and approval.

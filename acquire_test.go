@@ -195,7 +195,13 @@ func TestAcquireRejectsReplacementAndClosesHandle(t *testing.T) {
 		return opened, err
 	}
 	file, _, _, err := acquire(Config{Filename: path}, open)
-	if file != nil || !errors.Is(err, fs.ErrInvalid) || opened == nil {
+	if file != nil {
+		t.Errorf("acquire returned the replacement handle")
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	if !errors.Is(err, fs.ErrInvalid) || opened == nil {
 		t.Fatalf("acquire = (%v, %v), want identity mismatch after opening", file, err)
 	}
 	if _, err := opened.Stat(); !errors.Is(err, fs.ErrClosed) {
