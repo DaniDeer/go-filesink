@@ -204,8 +204,9 @@ func TestAcquireRejectsReplacementAndClosesHandle(t *testing.T) {
 	if !errors.Is(err, fs.ErrInvalid) || opened == nil {
 		t.Fatalf("acquire = (%v, %v), want identity mismatch after opening", file, err)
 	}
-	if _, err := opened.Stat(); !errors.Is(err, fs.ErrClosed) {
-		t.Fatalf("rejected handle is still open: %v", err)
+	// Stat on a closed handle can return a native invalid-handle error on Windows.
+	if _, err := opened.Stat(); err == nil {
+		t.Fatal("rejected handle is still open")
 	}
 	assertContents(t, dir, "active", "replacement")
 	assertContents(t, dir, "original", "original")
