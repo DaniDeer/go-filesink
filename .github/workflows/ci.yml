@@ -105,7 +105,6 @@ jobs:
           go-version: "1.26.12"
           check-latest: false
           cache: false
-          architecture: ${{ matrix.goarch }}
 
       - name: Run native verification with Nix
         if: matrix.goos == 'linux'
@@ -134,3 +133,30 @@ jobs:
           test "$(go env GOARCH)" = "$EXPECTED_GOARCH"
 
           bash scripts/verify-native.sh
+
+  minimum-go:
+    name: Go 1.26.2 Compatibility (Linux AMD64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up minimum Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.2"
+          check-latest: false
+          cache: false
+          architecture: x64
+
+      - name: Run minimum-toolchain verification
+        run: |
+          test "$(go env GOVERSION)" = "go1.26.2"
+          test "$(go env GOOS)/$(go env GOARCH)" = "linux/amd64"
+          ./scripts/verify-native.sh

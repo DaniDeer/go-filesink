@@ -1,5 +1,5 @@
 {
-  description = "go-logx development environment";
+  description = "go-filesink development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -71,7 +71,7 @@
         in
         {
           toolchain = pkgs.buildEnv {
-            name = "go-logx-toolchain";
+            name = "go-filesink-toolchain";
             paths = toolchainPackages pkgs;
             pathsToLink = [ "/bin" ];
           };
@@ -92,7 +92,7 @@
             };
 
             shellHook = ''
-              echo "go-logx development environment"
+              echo "go-filesink development environment"
               echo "Go: $(go version)"
               echo "Nix: $(nix --version)"
             '';

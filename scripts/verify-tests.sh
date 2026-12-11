@@ -8,6 +8,8 @@ cd "$ROOT"
 COVERAGE_DIR="$ROOT/dist/coverage"
 
 mkdir -p "$COVERAGE_DIR"
+staging="$(mktemp -d "$COVERAGE_DIR/.current.XXXXXXXX")"
+trap 'rm -rf -- "$staging"' EXIT
 
 echo "=== Go environment ==="
 go version
@@ -17,6 +19,7 @@ echo "=== Race-enabled regression ==="
 
 go test -mod=readonly \
     -race \
+    -v \
     -count=3 \
     -timeout=90s \
     ./...
@@ -27,22 +30,27 @@ go test -mod=readonly \
     -count=1 \
     -timeout=90s \
     -covermode=atomic \
-    -coverpkg=./attr/...,./errx/...,./internal/...,./logx/... \
-    -coverprofile="$COVERAGE_DIR/coverage.out" \
+    -coverpkg=./... \
+    -coverprofile="$staging/coverage.out" \
     ./...
 
 echo "=== Coverage summary ==="
 
-go tool cover -func="$COVERAGE_DIR/coverage.out" \
-    >"$COVERAGE_DIR/summary.txt"
+go tool cover -func="$staging/coverage.out" \
+    >"$staging/summary.txt"
 
-tail -n 1 "$COVERAGE_DIR/summary.txt"
+tail -n 1 "$staging/summary.txt"
 
 echo "=== HTML coverage report ==="
 
 go tool cover \
-    -html="$COVERAGE_DIR/coverage.out" \
-    -o "$COVERAGE_DIR/index.html"
+    -html="$staging/coverage.out" \
+    -o "$staging/index.html"
+
+for report in coverage.out summary.txt index.html; do
+    test -s "$staging/$report"
+    mv -- "$staging/$report" "$COVERAGE_DIR/$report"
+done
 
 echo "Coverage reports: $COVERAGE_DIR"
 echo "All Go test checks passed."

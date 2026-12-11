@@ -31,6 +31,7 @@ go vet -mod=readonly ./...
 echo "=== Native race-enabled regression ==="
 go test -mod=readonly \
     -race \
+    -v \
     -count=3 \
     -timeout=90s \
     ./...
