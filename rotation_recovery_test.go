@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -39,36 +40,63 @@ func TestRotationRecoversAfterProcessInterruption(t *testing.T) {
 			if !errors.As(err, &exit) || exit.ExitCode() != 17 {
 				t.Fatalf("child did not reach %q: %v\n%s", stage, err, out)
 			}
-			sink, err := Open(Config{Filename: path})
-			if stage == "unmarked root" {
-				if sink != nil || !errors.Is(err, fs.ErrInvalid) {
-					t.Fatalf("open unmarked store = (%v, %v)", sink, err)
+			var wantArchives []string
+			wantActive := "original+after"
+			switch stage {
+			case "unmarked root":
+				wantActive = "original"
+			case "unlinked", "created":
+				wantActive = "+after"
+				wantArchives = []string{"original"}
+			}
+
+			var firstInventory []string
+			for reopen := range 2 {
+				sink, err := Open(Config{Filename: path})
+				switch {
+				case stage == "unmarked root":
+					if sink != nil || !errors.Is(err, fs.ErrInvalid) {
+						t.Fatalf("reopen %d of unmarked store = (%v, %v)", reopen+1, sink, err)
+					}
+				case err != nil:
+					t.Fatalf("reopen %d: %v", reopen+1, err)
+				case reopen == 0:
+					writeAndClose(t, sink, "+after")
+				default:
+					if err := sink.Close(); err != nil {
+						t.Fatal(err)
+					}
 				}
-				assertArchives(t, dir)
-				assertContents(t, dir, "active", "original")
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeAndClose(t, sink, "+after")
-			if stage == "reserved" || stage == "linked" {
-				assertArchives(t, dir)
-				assertContents(t, dir, "active", "original+after")
-			} else {
-				assertArchives(t, dir, "original")
-				assertContents(t, dir, "active", "+after")
-			}
-			// Once resolved, reopening leaves the same state.
-			again, err := Open(Config{Filename: path})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := again.Close(); err != nil {
-				t.Fatal(err)
+				assertArchives(t, dir, wantArchives...)
+				assertContents(t, dir, "active", wantActive)
+				inventory := archiveInventory(t, archiveDir(path))
+				if reopen == 0 {
+					firstInventory = inventory
+				} else if !slices.Equal(inventory, firstInventory) {
+					t.Fatalf("archive inventory after second reopen = %v, want %v", inventory, firstInventory)
+				}
 			}
 		})
 	}
+}
+
+func archiveInventory(t *testing.T, root string) []string {
+	t.Helper()
+	var names []string
+	err := fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			path += "/"
+		}
+		names = append(names, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
 }
 
 func interruptRotation(t *testing.T, stage string) {

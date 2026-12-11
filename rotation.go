@@ -100,7 +100,7 @@ func reserveArchive(active string, original fs.FileInfo, ops rotationOps) (archi
 	timestamp := time.Now().UTC().Format(segmentTime)
 	var sequence uint64
 	for range segmentRetries {
-		scan, err := scanArchives(active, original)
+		scan, err := scanArchives(active, original, false)
 		if err != nil {
 			return archiveEntry{}, err
 		}
@@ -108,7 +108,7 @@ func reserveArchive(active string, original fs.FileInfo, ops rotationOps) (archi
 			if err := createArchiveRoot(root, active, ops.mkdir); err != nil {
 				return archiveEntry{}, err
 			}
-			scan, err = scanArchives(active, original)
+			scan, err = scanArchives(active, original, false)
 			if err != nil {
 				return archiveEntry{}, err
 			}

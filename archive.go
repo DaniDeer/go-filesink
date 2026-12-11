@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -50,12 +51,15 @@ func invalidArchive(path, reason string) error {
 	return pathError("archive", path, fmt.Errorf("%w: %s", fs.ErrInvalid, reason))
 }
 
-func scanArchives(active string, original fs.FileInfo) (archiveScan, error) {
+func scanArchives(active string, original fs.FileInfo, recovering bool) (archiveScan, error) {
 	var scan archiveScan
 	root := archiveDir(active)
 	info, err := entryIdentity(root, fs.ModeDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return scan, nil
+	}
+	if recovering && archiveNameTooLong(err) {
+		return scan, checkArchiveComponent(root, err)
 	}
 	if err != nil {
 		return scan, err
@@ -132,6 +136,28 @@ func scanArchives(active string, original fs.FileInfo) (archiveScan, error) {
 		}
 	}
 	return scan, nil
+}
+
+func archiveNameTooLong(err error) bool {
+	const errorFilenameExcedRange syscall.Errno = 206
+	return errors.Is(err, syscall.ENAMETOOLONG) ||
+		(runtime.GOOS == "windows" && errors.Is(err, errorFilenameExcedRange))
+}
+
+func checkArchiveComponent(path string, lookupErr error) error {
+	// A full-path length error can also occur when an existing namespace
+	// is reachable relative to its parent. Only bypass recovery when the
+	// filesystem rejects the component itself.
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return errors.Join(lookupErr, err)
+	}
+	_, statErr := parent.Lstat(filepath.Base(path))
+	closeErr := parent.Close()
+	if archiveNameTooLong(statErr) {
+		return closeErr
+	}
+	return errors.Join(lookupErr, statErr, closeErr)
 }
 
 func scanSegment(dir string) (map[string]fs.FileInfo, error) {
@@ -245,7 +271,7 @@ func readMarker(root string, expected []byte) (fs.FileInfo, error) {
 }
 
 func recoverArchives(active string, original fs.FileInfo) error {
-	scan, err := scanArchives(active, original)
+	scan, err := scanArchives(active, original, true)
 	if err != nil {
 		return err
 	}

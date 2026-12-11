@@ -10,8 +10,13 @@ own the file across path aliases.
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
 call `Rotate` explicitly. A write larger than the threshold can occupy an
 entire segment. Archives are published as raw files under the sibling
-`.<basename>.filesink` directory. Rotation requires same-filesystem hard-link
-support. Retention and gzip settings require their respective milestones.
+`.<basename>.filesink` directory. Rotation requires a representable archive
+directory and same-filesystem hard-link support. A valid active file can
+still be opened when its archive directory name exceeds the component limit.
+Explicit rotation fails without changing the active file. With automatic
+rotation enabled, the triggering write returns zero bytes and the error.
+Writes that fit the current segment can still proceed. Retention and gzip
+settings require their respective milestones.
 
 ## Development
 

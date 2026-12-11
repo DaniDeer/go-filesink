@@ -17,7 +17,12 @@
   preserved. Invalid markers, ambiguous layouts, and states beyond the
   supported bounds require operator inspection.
 - Rotation requires a trusted parent and a single owner. The sibling
-  archive directory name must fit the filesystem's path limits. Some
+  archive directory name must fit the filesystem's path limits. A definite
+  archive component length error during lookup does not prevent opening a
+  valid active file. The first rotation attempt returns the filesystem
+  error before mutating the active file. An automatic trigger accepts zero
+  bytes, and the same sink can still append writes that fit. Permission,
+  ambiguous-state, and other recovery errors still fail acquisition. Some
   Windows sharing modes can block unlink. Recovery refuses to remove
   a read-only regular link on Windows to preserve the surviving file's
   attributes.
@@ -32,10 +37,11 @@
   rotation API was absent. Focused race tests now exercise threshold and
   manual rotation, faults, cleanup, and byte preservation. The subprocess
   tests cover interruption after root reservation, segment reservation,
-  hard-link creation, unlink, and exclusive replacement.
+  hard-link creation, unlink, and exclusive replacement. After the second
+  reopen, they recheck the active bytes, archive bytes, and inventory.
 - All six canonical Nix gates passed on Linux AMD64 with Go 1.26.12.
   The race suite passed three times with no local skips. Statement coverage
-  was 88.2%. Linux and Windows build-context vulnerability scans found
+  was 88.6%. Linux and Windows build-context vulnerability scans found
   zero reachable issues. Go 1.26.2 build, vet, and race tests passed
   separately on Linux AMD64.
 - Hosted platform qualification is tracked independently of the local
