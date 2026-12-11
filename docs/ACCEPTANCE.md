@@ -73,3 +73,14 @@ automatic trigger, and checks append and close behavior after the failure.
 | GFS-R04–R05, GFS-R08, GFS-R10–R12, GFS-R18 | A runnable external-package example delivers structured JSON through `slog.NewJSONHandler` and an `io.Writer`. Independent handlers write unique records at an exact size boundary and concurrently with rotation, sync and maintenance. Compare full records across the active file, raw archives and decoded gzip archives, then verify exact newest-archive retention and unchanged active identity after reopening. | Concurrent log order follows the sink lock. Hosted native tests qualify the behavior on the runner filesystems. |
 | GFS-R01, GFS-R06, GFS-R09, GFS-R14 | A refused archive store reports the underlying cause through `Maintain`, `Handler.Handle` on a failed pre-write rotation, and a later `Open`. Accepted and unrelated bytes survive. Injected terminal rotation failure preserves its cause through the handler. Concurrent or repeated cleanup and calls after closure exercise the public lifecycle. | Applications using `slog.Logger` methods need their own error observation if delivery errors matter. |
 | GFS-R12–R15 | Invalid gzip headers and failures opening or closing the comparison readers preserve the raw, published and staging files and defer pruning. Fault-free retry converges to the verified gzip. The full suite reruns the append, rotation, retention and gzip subprocess interruption harnesses. | Recovery is qualified for process exit with the OS running. |
+
+## GFS-09 characterization evidence
+
+| Requirements | Executed coverage | Qualification |
+| --- | --- | --- |
+| GFS-R01, GFS-R05–R07, GFS-R09, GFS-R14 | Repeat acquisition, append, sync, rotation, compression, recovery, and close with real file handles and faults. Check retained file objects after release, check fixture descriptors under Linux, and compare goroutine counts after warm-up. | OS descriptor enumeration covers the Linux fixture paths. Cross-platform assertions cover the file handles exposed to the test. |
+| GFS-R03, GFS-R08, GFS-R10, GFS-R13 | Reject marker aliases, duplicate sequence numbers, overfull segments, raw identity changes before open, and root identity changes before source unlink. Check precise preserved content and inventory. | These are static and deliberately injected filesystem states. Caller ownership and a trusted directory remain prerequisites. |
+| GFS-R11, GFS-R15–R18 | Repeat append, parallel, JSON, rotate, sync, retention, gzip, recovery, and contention benchmarks. Record allocation traffic, process RSS, staging size, timing, dependency isolation and vulnerability results. | Measurements are scoped to one Linux AMD64 OverlayFS environment. Native CI qualifies behavior on its runners. |
+
+See the [characterization report](CHARACTERIZATION.md) for results, methodology
+and limitations.

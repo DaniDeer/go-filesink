@@ -1,36 +1,34 @@
 # Status — 2026-12-11
 
-## GFS-08 checkpoint
+## GFS-09 checkpoint
 
-- [PR #5](https://github.com/DaniDeer/go-filesink/pull/5) merged at
-  `277e0f37517c4446a4dd3d64927101270e65dc12` from the approved head
-  `1102fe8b91164eb543c29c236d57fc08f60c34b8`.
-  All five checks passed on the [PR head](https://github.com/DaniDeer/go-filesink/actions/runs/48849253984/attempts/2)
-  and the [merged revision](https://github.com/DaniDeer/go-filesink/actions/runs/48850768743).
-  The merged revision is the base of `gfs-08-consumer-integration`.
-- Independent JSON handlers exercise structured writes through `io.Writer`.
-  The tests compare exact records and archive inventories across concurrent
-  writes, automatic and manual rotation, explicit synchronization,
-  compression, retention, close, and reopen.
-- The [consumer guide](../README.md#use-with-structured-logging) documents
-  configuration defaults and units, operation guarantees, caller-managed
-  maintenance scheduling, cleanup and error handling. The implementation and
-  public API remain unchanged.
-- The [acceptance matrix](ACCEPTANCE.md#gfs-08-consumer-evidence) records
-  error propagation, including errors from `Handler.Handle`, and the focused
-  gzip recovery checks. A failed reader open or close preserves archive
-  evidence and defers pruning. Existing process-interruption tests run with
-  the operating system still alive. Power-loss durability remains unverified.
+- [PR #6](https://github.com/DaniDeer/go-filesink/pull/6) merged at
+  `6783a09ed86aa6167f618ab6d273f8f4da0753b3` from the approved head
+  `b55a07e68520350e6e8a866867ab08f1130858d9`, which passed all five
+  [PR checks](https://github.com/DaniDeer/go-filesink/actions/runs/48852048172/attempts/2).
+  Its source tree matches merged `main`. The owner authorized starting
+  GFS-09 while merged-main macOS remained queued. All five
+  [merged-main checks](https://github.com/DaniDeer/go-filesink/actions/runs/48853225120/attempts/3)
+  subsequently passed after the macOS queue cancellations.
+- The [characterization report](CHARACTERIZATION.md) records five benchmark
+  repetitions, native file ownership observations, Linux fixture descriptor
+  counts, allocation and RSS measurements, staging requirements, and the
+  security review. Maintenance contention is visible in the write timing.
+- The [acceptance matrix](ACCEPTANCE.md#gfs-09-characterization-evidence)
+  records fault-path evidence for archive ownership, identity and resource
+  cleanup. Runtime code and the dependency graph are unchanged.
 
 ## Verification
 
-- All six locked Nix gates passed locally with Go 1.26.12 on Linux AMD64.
-  The full race suite passed three times with zero skips, including the
-  append, rotation, retention, and gzip process-interruption tests.
-  Statement coverage was 89.3%. The 90% release target remains open.
-- Go 1.26.2 independently passed the Linux AMD64 build, vet, and three
-  race-enabled repetitions. Linux and Windows build-context vulnerability
-  scans reported zero reachable findings.
-- Use the GFS-08 pull request's CI run for hosted platform acceptance.
+- Go 1.26.12 on Linux AMD64 passed all six locked Nix gates and three full
+  race-enabled repetitions with zero skips. Statement coverage reached
+  90.5%, meeting the 90% release coverage target on this run.
+- Go 1.26.2 independently passed the Linux AMD64 build, vet, and three race
+  repetitions. Pinned Linux and Windows build-context vulnerability scans
+  reported zero reachable findings.
+- Use the GFS-09 pull request's CI run for hosted platform acceptance.
+  Resource and performance results describe the tested environment.
+  Power-loss durability and hostile directory mutation remain outside
+  the operating contract.
 
-The next checkpoint is GFS-08 PR review. GFS-09 awaits separate approval.
+The next checkpoint is GFS-09 PR review. GFS-10 awaits separate approval.
