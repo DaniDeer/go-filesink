@@ -17,12 +17,16 @@ Explicit rotation fails without changing the active file. With automatic
 rotation enabled, the triggering write returns zero bytes and the error.
 Writes that fit the current segment can still proceed.
 
-Configure `Config.Retention` to limit archive count, age, or bytes. Call
-`Maintain` explicitly to apply the policy. It validates the archive store
-before removing expired archives, then prunes oldest sequences until the
-count and byte limits are met. Zero disables each limit. The current
-milestone supports retention of completed archives. Gzip compression
-requires its own milestone.
+Configure `Config.Retention` to limit archive count, age, or bytes. Enable
+`Config.Gzip` to compress raw archives. Call `Maintain` explicitly to recover
+interrupted compression, compress when enabled, and apply retention to
+completed archives. Rotation publishes raw archives. Zero disables each
+retention limit.
+
+Compression streams into an exclusive staging file and publishes a complete
+gzip member by a no-replace hard link. Recovery checks published bytes against
+surviving raw data before discarding the raw name. The recovery guarantee
+covers process interruption with the OS running.
 
 ## Development
 

@@ -37,14 +37,14 @@ type storedArchive struct {
 }
 
 type archiveScan struct {
-	root       fs.FileInfo
-	marker     fs.FileInfo
-	count      int
-	last       uint64
-	empty      []archiveEntry
-	alias      archiveEntry
-	archives   []storedArchive
-	unfinished string
+	root     fs.FileInfo
+	marker   fs.FileInfo
+	count    int
+	last     uint64
+	empty    []archiveEntry
+	alias    archiveEntry
+	archives []storedArchive
+	pending  []compressionSegment
 }
 
 func archiveDir(path string) string {
@@ -119,8 +119,11 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 			scan.empty = append(scan.empty, archiveEntry{dir, dirInfo})
 			continue
 		}
-		if len(files) > 1 && scan.unfinished == "" {
-			scan.unfinished = dir
+		if len(files) > 1 {
+			scan.pending = append(scan.pending, compressionSegment{
+				dir: archiveEntry{dir, dirInfo},
+				raw: files[rawArchive], stage: files[gzipStage], published: files[gzipArchive],
+			})
 		}
 		for _, name := range []string{rawArchive, gzipArchive, gzipStage} {
 			info := files[name]

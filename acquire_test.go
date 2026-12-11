@@ -28,7 +28,6 @@ func TestAcquireInvalidConfig(t *testing.T) {
 		"negative count": {Filename: path, Retention: RetentionPolicy{MaxBackups: -1}},
 		"negative age":   {Filename: path, Retention: RetentionPolicy{MaxAge: -time.Second}},
 		"negative bytes": {Filename: path, Retention: RetentionPolicy{MaxTotalBytes: -1}},
-		"gzip pending":   {Filename: path, Gzip: true},
 	}
 	for name, config := range configs {
 		t.Run(name, func(t *testing.T) {

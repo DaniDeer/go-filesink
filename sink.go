@@ -15,6 +15,7 @@ type Sink struct {
 	size      int64
 	maxBytes  int64
 	retention RetentionPolicy
+	gzip      bool
 	failure   error
 	closeErr  error
 }
@@ -30,7 +31,7 @@ func Open(config Config) (*Sink, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes, retention: config.Retention}, nil
+	return &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes, retention: config.Retention, gzip: config.Gzip}, nil
 }
 
 // Write appends p and returns the actual number of bytes accepted by the file.

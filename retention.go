@@ -7,8 +7,9 @@ import (
 	"time"
 )
 
-// Maintain applies the configured retention policy synchronously. It preserves
-// the active file and stops at the first error. Completed removals are kept.
+// Maintain synchronously recovers interrupted compression, compresses raw
+// archives when enabled, and applies retention. It stops at the first error
+// and keeps completed progress.
 func (s *Sink) Maintain() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -22,39 +23,42 @@ func (s *Sink) Maintain() error {
 }
 
 func (s *Sink) maintainLocked(now time.Time, remove func(string) error) error {
-	policy := s.retention
-	if policy == (RetentionPolicy{}) {
-		return nil
-	}
+	ops := filesystemCompression()
+	ops.remove = remove
+	return s.maintainArchives(now, ops)
+}
+
+func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 	active, err := checkOpenedFile(s.path, s.file, nil)
 	if err != nil {
 		return err
 	}
-	scan, err := scanArchives(s.path, active, true)
-	if err != nil {
+	scan, err := s.scanForMaintenance(active)
+	if err != nil || scan.root == nil {
 		return err
-	}
-	if scan.root == nil {
-		return nil
-	}
-	if scan.alias.info != nil {
-		return invalidArchive(scan.alias.path, "unfinished rotation requires reopening")
-	}
-	if scan.unfinished != "" {
-		return invalidArchive(scan.unfinished, "unfinished compression requires reconciliation")
 	}
 
 	root := archiveDir(s.path)
+	rootInfo, marker := scan.root, scan.marker
 	checkStore := func() error {
 		if _, err := verifyIdentity(s.path, active); err != nil {
 			return err
 		}
-		if _, err := verifyIdentity(root, scan.root); err != nil {
+		if _, err := verifyIdentity(root, rootInfo); err != nil {
 			return err
 		}
-		_, err := verifyIdentity(filepath.Join(root, archiveMarker), scan.marker)
+		_, err := verifyIdentity(filepath.Join(root, archiveMarker), marker)
 		return err
 	}
+	scan, err = s.prepareArchives(active, scan, checkStore, ops)
+	if err != nil {
+		return err
+	}
+	policy := s.retention
+	if policy == (RetentionPolicy{}) {
+		return nil
+	}
+	remove := ops.remove
 	for _, empty := range scan.empty {
 		if err := checkStore(); err != nil {
 			return err
@@ -88,6 +92,17 @@ func (s *Sink) maintainLocked(now time.Time, remove func(string) error) error {
 		}
 	}
 	return nil
+}
+
+func (s *Sink) scanForMaintenance(active fs.FileInfo) (archiveScan, error) {
+	scan, err := scanArchives(s.path, active, true)
+	if err != nil {
+		return scan, err
+	}
+	if scan.alias.info != nil {
+		return scan, invalidArchive(scan.alias.path, "unfinished rotation requires reopening")
+	}
+	return scan, nil
 }
 
 // Keep the largest newest suffix that fits. Subtract before adding each file
