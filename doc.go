@@ -1,2 +1,2 @@
-// Package filesink is the foundation for a Go file sink with explicit ownership.
+// Package filesink provides an explicitly acquired, concurrency-safe file sink.
 package filesink
