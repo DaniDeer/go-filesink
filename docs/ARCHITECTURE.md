@@ -1,58 +1,105 @@
-# Architecture — proposal for GFS-01
+# Architecture
 
-## Decision
+## Executive summary
 
-Build an independent standard-library-based library rather than adopt the evaluated versions of existing rotation libraries unchanged. Preserve small native Go interfaces. Data integrity, lifecycle and error reporting take precedence over feature count. The decision does not imply that all alternatives in the ecosystem were evaluated.
+Use one synchronous sink per active path. Serialize the file lifecycle with one mutex, append directly to an owned file, and rotate before accepting a write that would cross the configured size threshold. Give retention and gzip a separate synchronous operation whose errors are visible to the caller. Use exclusive filesystem operations, a private, versioned archive namespace, and conservative recovery that keeps ambiguous data. Production uses the Go standard library.
 
-## Proposed public surface
+The owner approved the initial API and behavior at the GFS-01 checkpoint. D4 remains conditional on native qualification. D6's entry and allocation limits are initial internal safeguards. GFS-02 establishes the engineering foundation. The sink implementation begins in GFS-03.
+
+## Approved initial public API
 
 ```go
 package filesink
 
+import "time"
+
 type Config struct {
-    Filename string
-    MaxBytes int64
+    Filename  string
+    MaxBytes  int64
     Retention RetentionPolicy
-    Compression CompressionPolicy
+    Gzip      bool
 }
 
 type RetentionPolicy struct {
-    MaxBackups int
-    MaxAge time.Duration
+    MaxBackups    int
+    MaxAge        time.Duration
     MaxTotalBytes int64
 }
+
+type Sink struct {
+    // Unexported state.
+}
+
+// ErrFailed identifies a terminal loss of a provably writable active file.
+var ErrFailed error
 
 func Open(config Config) (*Sink, error)
 func (s *Sink) Write(p []byte) (int, error)
 func (s *Sink) Rotate() error
+func (s *Sink) Maintain() error
 func (s *Sink) Sync() error
 func (s *Sink) Close() error
 ```
 
-This is illustrative, not compilable or frozen API; CompressionPolicy, Sink, permission settings, optional Clean and error types remain to be designed. Native io.WriteCloser interoperability allows `slog.NewJSONHandler(sink, nil)` without dependency on slog. Avoid a new logging abstraction.
+- `Filename` is required. Resolve relative paths against the working directory at `Open` and retain the absolute path. Require an existing directory and a regular active file, or create the active file exclusively and open it for append. Validate the opened handle against the checked path. Reject directory, symbolic-link, device, FIFO and other unsupported targets before opening. Use platform-specific validation where needed, including native tests for Windows path aliases and reparse points. Reject symlinked path components. The caller must control directory mutation and use one owner across aliases, hard links and case variants. Concurrent external writes, renames, permission changes and hostile directories are outside this contract.
+- New files and archive directories request Unix modes `0600` and `0700` respectively, subject to umask. Existing files retain permissions. On Windows, use ACLs inherited from the caller-controlled directory. Require the caller to provision that directory appropriately. Archive hard links retain the source file's identity and permissions.
+- Negative limits are invalid. Zero disables the corresponding policy. `MaxBytes=0` still allows manual rotation. `Gzip=false` creates raw archives and permits maintenance of existing gzip archives. The zero-value `Sink` behaves as closed. A live sink must be used through its pointer and must never be copied.
+- Use wrapped operation errors with `errors.Is` and `errors.As`, including `fs.ErrInvalid` for invalid configuration and `fs.ErrClosed` for operations after close. Return the underlying I/O cause where available and expose an `ErrFailed` classification for terminal loss of a provably writable active file. Include operation and path where they help diagnosis. Join independent cleanup errors with `errors.Join`. Public error text is unstructured.
 
-## Internal responsibilities
+## Lifecycle and byte acceptance
 
-- Configuration validation and immutable snapshot; acquire only validated regular files; avoid blocking on special files; decide symlink and directory trust assumptions.
-- File owner: explicit open, append, size tracking, partial-write accounting, sync and close. No automatic reopen after terminal close.
-- Rotation: choose collision-free archive names under a bounded policy; preserve prior file contents; exclusive creation of replacement where possible; no destructive rollback over an unexpected file. Define recoverable versus terminal failure state.
-- Archive management: strict namespace and identity rules, active-file exclusion before any destructive operation, deterministic ordering across compressed and uncompressed files. Prefer a dedicated owned archive namespace; define restart discovery and foreign-file behavior.
-- Compression: stream gzip into exclusive temporary file in destination directory, finish encoder and file, publish without overwriting existing archives, only then remove source according to durability policy. On uncertain recovery preserve both files and report an error.
-- Lifecycle: Open -> Active -> Closing -> Closed, optionally Failed with explicit cleanup. Concurrent Close callers wait for completion and observe same result. All acquired resources must be attempted even if sync or another close fails. Use errors.Join where appropriate.
-- Maintenance: prefer synchronous operations initially to reduce failure and worker complexity; owner must approve latency/error semantics. Any later asynchronous design must bound work, report failures and join all workers. No background scheduling in initial scope.
+The states are active, failed and closed. `Open` returns a fully initialized sink or an error and attempts to close all handles it acquired. A single mutex serializes all operations through completion. Lock acquisition order determines the ordering of overlapping operations. After close, the sink rejects all operations other than repeated `Close`. `Close` attempts all remaining cleanup once and returns the same stored cleanup result to subsequent and concurrent callers. It performs neither maintenance nor an implicit sync. Failed sinks retain their cause for later operations and permit cleanup through `Close`. A fresh `Open` rechecks the filesystem.
 
-## Open decisions (GFS-01)
+- `Write` treats an empty slice as a successful no-op on an active sink. On an active, nonempty file, rotate before a nonempty write if the existing size plus the request would exceed `MaxBytes`, using overflow-safe arithmetic. An exact boundary fits. An oversized request stays whole in its own empty segment and causes the next nonempty write to rotate. An existing oversized file follows the same pre-write rule. Empty manual rotation is a no-op.
+- A failed pre-write rotation returns `(0, err)`, even if the rollover reached disk before the failure. Once append starts, return the actual accepted byte count and file write error. Convert an unexplained short write into `io.ErrShortWrite`. Account for the accepted prefix even on error and never automatically replay it. A caller that retries must consider only the remaining suffix. A successful write is contained within one segment and may be split into system calls internally. Other sink operations cannot interleave with it.
+- `Maintain` handles interrupted gzip, gzip conversion, and retention. `Write`, `Rotate` and `Close` never call it. Maintenance errors go to the caller of `Maintain` and cannot contaminate the result of a successful append. Maintenance may block other operations for its duration. Applications opt into invoking it, for example after explicit rotation or on an application-managed schedule. Production has no worker, timer, buffering layer, callback or telemetry dependency.
+- `Sync` calls the active file's sync operation and reports errors. Successful writes mean bytes accepted by the file API. Rotation syncs and closes the old handle before moving its name. Closing without an earlier successful `Sync` supplies only close semantics. File sync and gzip staging sync do not establish persistence of directory updates or end-to-end power-loss durability.
 
-1. Public Config zero-value/defaults, permission and parent-directory policy, path and symlink rules, exclusive ownership assumptions.
-2. Archive namespace and filename format; collision protection across restart and unexpected external changes; platform-specific atomicity guarantees.
-3. Size limit semantics including oversized writes and pre-existing oversized files, integer overflow and partial writes.
-4. Rotation failure state and distinction between accepted bytes and maintenance errors; callers must not retry already accepted data.
-5. Retention ordering, age clock, count/byte semantics, temporary overshoot and compression space budget.
-6. Synchronous maintenance trigger, optional Clean API, whether close invokes maintenance, error reporting to slog consumers (slog discards handler errors).
-7. Crash recovery and durability scope: Sync, directory metadata persistence, platform limitations; no unconditional power-loss guarantee.
-8. CompressionPolicy and optional statistics; no exporters or external dependencies.
-9. License and release policy, coverage targets, exact repository layout. Do not choose these without owner review.
+## Archive namespace and ownership
 
-## Testing architecture
+Reserve the sibling directory `.<basename>.filesink` lazily on the first nonempty rotation. Require an exclusively created directory with a small, versioned ownership marker tied to the active basename and format. Validate any existing directory and marker before using it. A missing, unsupported or malformed marker requires an explicit error and operator inspection. An interrupted initialization may leave that reserved directory behind. Preserve it and its contents.
 
-Use narrow internal fault-injection seams where justified; avoid exported test-only APIs and mutable package-global hooks. Use temporary directories, synthetic fixtures, deterministic clocks, content checks and bounded test timeouts. Test corruption recovery, archive collision, unrelated-file preservation, partial writes, close failures and concurrent operations. Native Windows sharing and permissions need dedicated validation. Do not promise support for adversarial concurrent modification of arbitrary shared directories without a separately designed threat model.
+Allocate an exclusive directory per segment. Use a strict, versioned name with a fixed-width sequence and UTC rotation time. The sequence orders the retained segments and is assigned above the largest recognized sequence still in the store. A fully empty store can start again at the initial sequence. The timestamp records rotation time for age policy. Use bounded allocation attempts and report sequence exhaustion. Within each recognized directory, reserve fixed raw, gzip and gzip staging names. Treat an empty recognized directory as an interrupted reservation or completed removal. Clean it only using nonrecursive removal. Limit directory enumeration and marker size before allocation. Files outside the namespace never qualify.
+
+The ownership proof depends on the caller's control of the private directory, the validated marker, strict names/types and the operation history inferred from the states below. A matching filename supplies only one part of that proof. Preserve unknown entries, reject malformed or unexpected content inside recognized segment directories, and compare file identity using the platform's same-file facilities before destructive operations. Exclude active-file aliases and unexpected aliases between candidates. Revalidate relevant identities while making destructive changes. These checks cover static invalid layouts and interruptions by the sink itself. They cannot establish provenance in a directory another actor can mutate or populate with valid-looking records.
+
+## Rotation and restart recovery
+
+Prefer same-filesystem, no-replace hard-link publication via `os.Link` on tested filesystems. It creates a complete archive name for the old inode without first deleting the active name. Close the active handle before the link/unlink sequence for Windows sharing compatibility. Creating the archive name, removing the active name, and creating its replacement are separate operations. Readers may see both names or a temporarily missing active name. There is no overwrite-capable rename or copy/truncate fallback.
+
+| Step | Contract on failure or interruption |
+| --- | --- |
+| Reserve segment, sync and close active handle | Preserve active bytes. On sync failure retain the known handle. After close failure use a fresh, validated append handle only if old identity and writable state can be verified and resource ownership is determinate. Otherwise fail the sink. Attempt cleanup of an empty reservation and aggregate cleanup errors. |
+| Link old active file to raw archive name | Existing destination is never replaced. On failure return the operation error. Resume through a validated append handle for the original active file if the archive outcome is clear. Otherwise fail closed. |
+| Unlink old active name | On restart when active and exactly one raw archive reference the same file, roll back that incomplete rotation by removing only the verified raw alias. Preserve the active link. If aliases are ambiguous or cleanup fails, return an error and refuse append. |
+| Create a fresh active file exclusively | A missing active file with a valid raw archive permits fresh active creation on restart. If replacement creation fails in-process after the old name was removed, preserve the archive and fail the sink. An unexpected occupant is preserved and never opened as a rollback target. |
+| Finish rotation with distinct raw and active files | Reopen appends to the validated active file. The raw archive remains eligible for later maintenance. |
+
+On a new `Open`, scan and validate an existing namespace before creating or reopening the active file. Resolve only the expected raw/active alias and empty segment states. If active is absent, create exclusively after validation. If active exists, verify it before any alias cleanup. Validate and preserve gzip recovery states for `Maintain`. Unknown entries outside recognized segments can remain in place. Conflicting states inside recognized segments block destructive actions and require investigation.
+
+## Compression, retention and work limits
+
+- `Maintain` first reconciles interrupted gzip states and then compresses raw segments if enabled. Stream raw data into an exclusive staging file in the same segment directory. Check reads, writes, gzip encoder close, staging sync, and every owned file close. Publish the completed gzip via a no-replace hard link. Remove the staging link after publication. Remove the raw link only after successful publication, staging cleanup, and validation of the expected identities. Any failure through these steps preserves raw data and reports context. After link publication, gzip may remain alongside raw.
+- A staging entry with no published gzip is removable only when the expected raw file survives and the staging entry is recognized and safe to unlink. Otherwise preserve it and report ambiguity. Recover a published gzip with raw present by streaming and comparing exact decoded bytes against raw through EOF. Require a single complete member, valid checksum and length, and no trailing data. Bound decompression by the expected raw length plus a probe for excess data. If staging and final names also exist, require them to refer to the same file before staging cleanup. A mismatch, corrupt member or conflicting staging file preserves all evidence. A lone published gzip without staging is a completed archive under the private-store assumption and need not be decompressed on every scan. Final and staging names present without raw are an unexpected state. Preserve both and report it.
+- Sample the clock once per maintenance pass. After successful reconciliation/compression, remove archives whose age meets or exceeds the enabled limit. A future timestamp is ineligible for age expiration until the clock catches up. Apply count and byte limits to the remainder by pruning in ascending sequence order until both fit. Count one logical segment per finished archive. Charge actual bytes of its published raw or gzip file, excluding the active file and temporary files. Use overflow-safe accounting. A single archive above the byte limit can be pruned. Delete only the confirmed archive and then its empty directory. Stop and report the first failed segment operation, plus any cleanup errors, without undoing completed work. If compression fails, skip pruning for that pass. A full disk may require external space relief before gzip can complete.
+- Propose a hard limit of 4,096 entries in the archive root, including the marker and unexpected entries, and at most three known child entries per segment. Bound name selection to 16 attempts and stream enumeration in fixed batches. Refuse a rotation that would exceed the root cap before touching active bytes. At the cap, maintenance can still prune. If external changes exceed it, refuse archive work and require operator recovery. Keep scans off the steady-state append path. Compression and comparison use fixed buffers. Total I/O scales with archive bytes and may take arbitrarily long on slow storage. The cap bounds bookkeeping and file-count work, while enabled retention limits take effect after successful maintenance and are not an instantaneous disk quota.
+
+## Platform and failure boundaries
+
+- Target Linux AMD64/ARM64, Windows AMD64 and macOS ARM64. Test local filesystems and same-volume hard links, including Windows NTFS and macOS APFS where available. Regression tests must show no destructive fallback for unsupported links, mount boundaries, access denial or sharing violations. Network filesystems and arbitrary mount layouts need separate qualification.
+- Unix rename can replace a destination. Go does not promise atomic rename on non-Unix platforms. A hard-link step offers no-replace publication on the tested filesystems, with recovery defined for the multi-step sequence. If native evidence rejects this approach, revisit the platform contract with the owner before changing publication semantics.
+- Subprocess termination tests cover restart after deliberate interruption points on a still-running OS. They do not measure writeback after a machine reset, filesystem corruption or loss of directory metadata. File sync errors must remain observable. Filesystem privileges, ACL inheritance, inode identity and sharing need native evidence.
+
+## Architecture decisions
+
+| ID | Approved decision | Qualification |
+| --- | --- | --- |
+| D1 | Single owner of a trusted local directory, existing parent, regular append file, restrictive Unix creation modes and inherited Windows ACL. | Cross-process locks or hostile-directory protection would require a separately designed ownership contract. |
+| D2 | Zero disables limits, rotate before a write, keep oversized writes whole and allow empty rotation to do nothing. | Rejecting oversized writes would enforce a stricter size limit and break large writes. |
+| D3 | Explicit synchronous `Maintain`, with no implicit scheduling or close-time maintenance. Expose lifecycle and wrapped I/O errors. | Before-write maintenance would couple write availability to compression/cleanup errors. For go-logx, approve an explicit caller-side trigger and error-reporting policy in GFS-11 because `slog.Logger` discards handler errors. |
+| D4 | Versioned private namespace, same-filesystem hard-link publication, bounded allocation and conservative recovery. | Conditional on native tests. An unsupported filesystem fails safely. Any alternative publication primitive requires owner review. |
+| D5 | Sync old file during rotation, explicit active-file sync, process interruption recovery with qualified filesystem support. | Power-loss guarantees would require a separate per-platform metadata protocol and crash harness. |
+| D6 | Age, then oldest-first count and charged bytes after gzip. Initial internal safeguards of 4,096 entries and 16 allocation attempts. | A byte quota at every instant or bounded wall-clock time would need different admission and compression policies. |
+| D7 | Root module `github.com/DaniDeer/go-filesink`, package `filesink`, standard-library-only production dependencies, and Go 1.26.12 baseline. | Validate Go 1.26.2 separately before claiming compatibility. The license is pending. The release coverage target is at least 90%, with no numeric CI threshold during foundation work. |
+
+See the [acceptance matrix](ACCEPTANCE.md) and [implementation roadmap](ROADMAP.md).

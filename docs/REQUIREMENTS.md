@@ -30,3 +30,18 @@ A reusable file sink for logging, audit, diagnostic and other continuous byte ou
 ## Compatibility
 
 The eventual go-logx integration should preserve `New(Config) (*slog.Logger, Cleanup, error)`, independent sink levels, console behavior and static enrichment. Existing file behavior uses 100 MiB, five backups, 30 days and gzip; these are migration inputs, not necessarily go-filesink defaults. A zero-sink logger remains valid. Existing 8 KiB buffering is not a required default for the new sink. No change to go-logx is authorized by this document.
+
+## GFS-01 requirements assessment
+
+The requirement IDs above remain the traceability baseline. The [architecture proposal](ARCHITECTURE.md) and [acceptance matrix](ACCEPTANCE.md) apply the following owner-approved interpretations. Native qualification remains required for D4.
+
+| Requirements | Decision needed | Proposed interpretation |
+| --- | --- | --- |
+| GFS-R02–R03, GFS-R10 | Path ownership and safe archive admission need a trust boundary. Filename patterns alone allow accidental deletion. | Require a caller-controlled parent, regular-file append and a versioned private archive namespace with identity checks. Leave invalid or ambiguous artifacts for inspection. |
+| GFS-R04–R06, GFS-R14 | Compression and retention failures can occur after a caller's bytes have been accepted. Alerting through a logger is insufficient because `slog.Logger` discards handler errors. | Report write acceptance and pre-write rotation errors through `Write`. Return maintenance failures through an explicit `Maintain`, with cleanup errors observable through `Close`. The caller controls scheduling and reporting. |
+| GFS-R05, GFS-R08 | Preserving one write in a single segment conflicts with a strict size cap for oversized requests. | Treat the size limit as a rotation threshold. Permit one oversized request in an empty segment and rotate before its next nonempty append. |
+| GFS-R08–R09, GFS-R12–R15 | No-overwrite publication, single-step active replacement and power-loss durability are different properties with different platform support. | Qualify same-filesystem no-replace publication on native targets. Define explicit recoverable name states, terminal failure on uncertainty and a file-level sync contract. Treat process interruption and power loss as separate verification scopes. |
+| GFS-R10–R13, GFS-R16 | Counting by age or bytes needs an ordering, accounting units and a policy for interrupted compression, clock movement and temporary overhead. | Use sequence order, wall-clock rotation timestamps and published byte sizes after successful recovery/compression. Bound file-count bookkeeping and buffers. Treat compression time and temporary disk usage as workload-dependent. |
+| GFS-R17–R18 | A production dependency on logging integrations would conflict with library independence. Release gates and downstream integration approval occur at different milestones. | Test `slog` interoperability with test-only imports and qualify the standalone library on the four native targets in GFS-10. Run the go-logx factory regression in GFS-11 before its integration ships. |
+
+The [architecture decisions](ARCHITECTURE.md#architecture-decisions) record the approved package layout and contracts. The license decision is pending. Go 1.26.2 compatibility requires separate evidence. Initial scope excludes multi-process coordination, network filesystems without qualification, time-triggered rotation and power-loss recovery guarantees.

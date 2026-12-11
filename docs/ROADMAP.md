@@ -1,25 +1,21 @@
 # Roadmap
 
-Only GFS-01 is the suggested next task; all subsequent phases require approval.
+Each phase requires its own approval. GFS-01 is approved with the [recorded qualifications](ARCHITECTURE.md#architecture-decisions). Use the [acceptance matrix](ACCEPTANCE.md) as the test backlog. Record actual commands, results, skips and remaining limitations at every gate.
 
-| Phase | Deliverable |
-| --- | --- |
-| GFS-01 | Requirements and architecture review; resolve open decisions, define acceptance matrix and API contract |
-| GFS-02 | Repository engineering foundation: Go module, Nix flake/devcontainer, reusable scripts, pinned CI, README, governance |
-| GFS-03 | Explicit file acquisition, append, path/type validation, error contracts |
-| GFS-04 | Concurrent writing, terminal lifecycle, sync, cleanup and failure tests |
-| GFS-05 | Size-based and manual rotation, collision and failure recovery |
-| GFS-06 | Retention, archive identity, age/count/byte limits |
-| GFS-07 | Gzip, safe publication and recovery |
-| GFS-08 | Integrated failure handling, maintenance reporting, recovery validation |
-| GFS-09 | Security, resource leak tests, performance benchmarks, coverage |
-| GFS-10 | Native CI and release readiness; owner approval before any publication |
-| GFS-11 | Separately approved integration into go-logx; remove old dependency, run factory regressions and complete GLX-05.3/06 |
+| Phase | Deliverable | Independent exit evidence |
+| --- | --- | --- |
+| GFS-01 | Requirements assessment, API and safety contracts, engineering plan and acceptance matrix. | Owner approved D1–D7 with qualifications and authorized GFS-02. |
+| GFS-02 | Root Go module and package scaffold, canonical locked Nix flake, Codespaces devcontainer, bootstrap, verification scripts and pinned CI. | Local module and tooling checks, one meaningful scaffold-level verification, cold and repeated locked bootstrap, nonempty coverage artifacts once testable code exists, and a linted native CI matrix. Report hosted checks as pending until an authorized workflow runs. |
+| GFS-03 | Validated file acquisition, append, path/type checks and permissions. | Targeted GFS-R01–R03 tests on seeded files, invalid targets, create collision and permission boundaries. |
+| GFS-04 | Byte counts, sync, serialized lifecycle and terminal close. | Fault tests for partial writes and cleanup errors, resource accounting and race-tested concurrent writes/close. |
+| GFS-05 | Manual and size rotation, namespace reservation, no-replace publication and core restart recovery. | Native filesystem primitive checks and exact-byte tests for thresholds, collisions, sharing errors and each rotation mutation boundary. Revisit D4 if platform evidence disagrees. |
+| GFS-06 | Explicit maintenance, retention identity, age/count/byte limits. | Deterministic clock and ordering tests, unrelated-file preservation and repeatable recovery from interrupted unlink/removal. |
+| GFS-07 | Streaming gzip and conservative interrupted-state recovery. | Complete and corrupt fixtures, byte-for-byte recovery comparison, publish/unlink failures and restart tests. |
+| GFS-08 | Integrated behavior and observability. | Concurrent churn under the race detector, subprocess interruption at each persisted step, explicit error observation and a test-only `slog` example. |
+| GFS-09 | Resource, security and performance characterization. | Descriptor and worker accounting, allocation/latency/throughput measurements, coverage report and pinned vulnerability checks. |
+| GFS-10 | Standalone release readiness. | Native test reports for four targets, documented supported filesystem conditions, final dependency scan and owner sign-off before publication. |
+| GFS-11 | Separately approved go-logx integration. | Preserve factory signature, zero-sink behavior, independent levels and static enrichment. Validate cleanup reporting and migration inputs with native and integrated regressions before removing the old dependency and closing the parent milestone. |
 
-## Engineering baseline to reuse
+## Recommended next task
 
-Reference go-logx engineering foundation at commit 9e00d19 and later architecture checkpoint 457c104. Inspect actual files if available; do not assume access or copy project-specific configuration blindly. Nix-pinned Go 1.26.12; proposed minimum Go 1.26.2. Reuse concepts from verify-all, verify-infrastructure, verify-formatting, verify-code, verify-tests, verify-security, verify-documentation, verify-native. Canonical Ubuntu 24.04 AMD64 Nix gate, Linux ARM64 Nix native, Windows 2025 AMD64 and macOS 15 ARM64 native. Verify current runner/action availability before generating CI. Full SHA-pinned actions, read-only permissions, explicit timeouts, no credentials persisted, race detection enabled, coverage artifacts. No push until authorized. Native execution is mandatory for release acceptance, not simulated by cross-vet.
-
-## Milestone report
-
-State scope, decisions, changed files, test commands and actual results, coverage, security findings, unexecuted tests, blockers, remaining risks, and next milestone. Preserve prior baselines. Do not mark an unexecuted gate passed.
+After the owner accepts GFS-02, authorize GFS-03. Start with failing acquisition tests for GFS-R01–R03, then implement configuration validation, regular-file append and exclusive creation using the approved ownership contract. Keep the Go 1.26.12 baseline and defer rotation, gzip, retention, and the license decision to their respective checkpoints.
