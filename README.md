@@ -1,14 +1,22 @@
 # go-filesink
 
 A Go file sink with explicit file ownership and byte acceptance. The core
-supports regular-file append, exclusive creation, synchronization, and
-concurrency-safe close. Call `Open` with `Config{Filename: path}`, write through
+supports regular-file append, exclusive creation, synchronization, size-based
+and manual rotation, and concurrency-safe close. Call `Open` with `Config{Filename: path}`, write through
 the returned sink, and call `Sync` when synchronization is required before
 `Close`. The parent directory must already exist. The caller must control it and
 own the file across path aliases.
 
-The current checkpoint supports append-only operation. Rotation, retention,
-and gzip settings require their respective milestones.
+Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
+call `Rotate` explicitly. A write larger than the threshold can occupy an
+entire segment. Archives are published as raw files under the sibling
+`.<basename>.filesink` directory. Rotation requires a representable archive
+directory and same-filesystem hard-link support. A valid active file can
+still be opened when its archive directory name exceeds the component limit.
+Explicit rotation fails without changing the active file. With automatic
+rotation enabled, the triggering write returns zero bytes and the error.
+Writes that fit the current segment can still proceed. Retention and gzip
+settings require their respective milestones.
 
 ## Development
 

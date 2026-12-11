@@ -13,10 +13,14 @@ type Sink struct {
 	file     activeFile
 	path     string
 	size     int64
+	maxBytes int64
+	failure  error
 	closeErr error
 }
 
-// Open acquires a regular file for append, creating it exclusively if absent.
+// Open validates the archive store and recovers recognized interrupted
+// rotations before acquiring a regular file for append, creating it
+// exclusively if absent.
 // The parent must exist. The caller must control directory mutation and be the
 // file's only writer across all path aliases. On Windows, new files inherit the
 // directory's ACL and the path must resolve through a drive-letter volume.
@@ -25,7 +29,7 @@ func Open(config Config) (*Sink, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sink{file: file, path: path, size: size}, nil
+	return &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes}, nil
 }
 
 // Write appends p and returns the actual number of bytes accepted by the file.
@@ -34,11 +38,16 @@ func (s *Sink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.file == nil {
-		return 0, pathError("write", s.path, fs.ErrClosed)
+	if err := s.operationError("write"); err != nil {
+		return 0, err
 	}
 	if len(p) == 0 {
 		return 0, nil
+	}
+	if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
+		if err := s.rotateLocked(filesystemRotation()); err != nil {
+			return 0, err
+		}
 	}
 	n, err := s.file.Write(p)
 	s.size += int64(n)
@@ -56,8 +65,8 @@ func (s *Sink) Sync() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.file == nil {
-		return pathError("sync", s.path, fs.ErrClosed)
+	if err := s.operationError("sync"); err != nil {
+		return err
 	}
 	if err := s.file.Sync(); err != nil {
 		return pathError("sync", s.path, err)
@@ -77,5 +86,16 @@ func (s *Sink) Close() error {
 		}
 		s.file = nil
 	}
+	s.failure = nil
 	return s.closeErr
+}
+
+func (s *Sink) operationError(op string) error {
+	if s.failure != nil {
+		return pathError(op, s.path, s.failure)
+	}
+	if s.file == nil {
+		return pathError(op, s.path, fs.ErrClosed)
+	}
+	return nil
 }

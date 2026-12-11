@@ -1,6 +1,6 @@
 # Acceptance test matrix
 
-This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover append-only acquisition and lifecycle. The matrix retains the later archive and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
+This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover acquisition and lifecycle. GFS-05 covers raw rotation and recovery. The matrix retains later maintenance and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
 
 | Requirement | Cases and pass criteria | First gate |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover append
 | GFS-R17 | Inspect `go list -mod=readonly -deps -json ./...` on target builds for only the module's own packages and the standard library. Verify build, vet, lint, dependency integrity and vulnerability scan. Confirm the Go 1.26.12 baseline and exercise 1.26.2 independently. Measure release coverage against the 90% target after production code exists. | GFS-02, GFS-10 |
 | GFS-R18 | Require native race-enabled runs on Linux AMD64/ARM64, Windows AMD64 and macOS ARM64. Record Go version, OS, architecture, filesystem and skipped cases. Test `slog.NewJSONHandler` using the sink as an `io.Writer` in a test. In the separately approved go-logx integration, verify factory signature, cleanup/error observation, zero-sink logger, console/file levels, static enrichment and migration policy. | GFS-08, GFS-10, GFS-11 |
 
-A failing behavior must have a regression test that fails for the intended reason before the fix. Record passed, failed, skipped and unrun cases separately. Test fixtures that are unavailable on a runner leave the affected platform claim unverified. A cross-vet result provides compile-time evidence. A native race run provides runtime evidence for that OS and architecture. The GFS-02 hard-link probe qualifies only the basic filesystem primitive in the test directory. Windows sharing, interrupted sink rotation, gzip publication and recovery remain later behavioral gates. Process interruption tests provide recovery evidence with the OS still running. Neither simulation nor subprocess termination exercises power loss.
+A failing behavior must have a regression test that fails for the intended reason before the fix. Record passed, failed, skipped and unrun cases separately. Test fixtures that are unavailable on a runner leave the affected platform claim unverified. A cross-vet result provides compile-time evidence. A native race run provides runtime evidence for that OS and architecture. The GFS-02 hard-link probe qualifies only the basic filesystem primitive in the test directory. GFS-05 covers native Windows sharing and interrupted raw rotation. Gzip publication and recovery remain later behavioral gates. Process interruption tests provide recovery evidence with the OS still running. Neither simulation nor subprocess termination exercises power loss.
 
 ## GFS-03 and GFS-04 execution evidence
 
@@ -35,3 +35,16 @@ A failing behavior must have a regression test that fails for the intended reaso
 
 Hosted results for the current branch are tracked separately from Linux cloud
 runs and Windows cross-vet. See [project status](STATUS.md).
+
+## GFS-05 rotation evidence
+
+| Requirements | Regression and fault coverage | Qualification |
+| --- | --- | --- |
+| GFS-R04–R06, GFS-R08 | Boundary and oversized writes, one segment per write, empty and manual rotation, terminal failed/closed states, bounded collision retries, root capacity, and sequence exhaustion. A pre-write rotation failure accepts zero bytes. | Retention at capacity is GFS-06. |
+| GFS-R09, GFS-R15 | No-replace collision with real hard links, injected sync, close, link, unlink and replacement failures, joined cleanup errors, and restart across five persisted namespace boundaries. Exact active and archive bytes and the archive inventory are checked across two reopens. | The subprocess tests leave the OS running. Filesystem metadata durability across power loss is outside this contract. |
+| GFS-R03, GFS-R10, GFS-R18 | Ambiguous aliases are preserved. Windows tests cover native sharing denial at unlink, recovery after the reader closes, and preservation of both names and the read-only attribute when recovery refuses to unlink. | Use the hosted native job outcomes for platform acceptance. The trusted-directory contract and broader filesystem qualification still apply. |
+
+The archive-name limit regression discovers the native component limit. It
+checks both append-only and threshold-enabled acquisition, verifies that
+failed rotation preserves the original file and accepts zero bytes on an
+automatic trigger, and checks append and close behavior after the failure.
