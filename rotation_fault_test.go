@@ -152,7 +152,7 @@ func assertFailedSink(t *testing.T, sink *Sink, cause error) {
 	if n, err := sink.Write([]byte("reject")); n != 0 || !errors.Is(err, ErrFailed) || !errors.Is(err, cause) {
 		t.Fatalf("failed write = (%d, %v)", n, err)
 	}
-	for _, call := range []func() error{sink.Sync, sink.Rotate} {
+	for _, call := range []func() error{sink.Sync, sink.Rotate, sink.Maintain} {
 		if err := call(); !errors.Is(err, ErrFailed) || !errors.Is(err, cause) {
 			t.Fatalf("failed operation = %v", err)
 		}

@@ -1,6 +1,6 @@
 # Acceptance test matrix
 
-This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover acquisition and lifecycle. GFS-05 covers raw rotation and recovery. The matrix retains later maintenance and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
+This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover acquisition and lifecycle. GFS-05 covers raw rotation and recovery. GFS-06 covers explicit retention. The matrix retains later compression and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
 
 | Requirement | Cases and pass criteria | First gate |
 | --- | --- | --- |
@@ -48,3 +48,12 @@ The archive-name limit regression discovers the native component limit. It
 checks both append-only and threshold-enabled acquisition, verifies that
 failed rotation preserves the original file and accepts zero bytes on an
 automatic trigger, and checks append and close behavior after the failure.
+
+## GFS-06 retention evidence
+
+| Requirements | Regression and fault coverage | Qualification |
+| --- | --- | --- |
+| GFS-R05–R06, GFS-R14 | Explicit maintenance is serialized with writes. Closed sinks reject it. Injected unlink and directory errors stop the pass and leave the sink writable. | Maintenance can block writers for the duration of a pass. |
+| GFS-R08, GFS-R10–R11 | Exact age and byte boundaries, clock rollback, mixed completed archive names, deterministic age and sequence ordering, disabled limits, overflow-safe byte accounting, and pruning at the 4,096-entry cap. Tests check active identity and exact archive and unrelated-file bytes. | Charges use logical published file size. The cap still counts unknown entries. Above-cap stores require operator inspection. |
+| GFS-R09–R10, GFS-R15 | Validate the whole store before pruning. Preserve symlinks, active aliases, bad markers, foreign children, and unfinished compression states. Recheck archive identity before deletion. Subprocess tests interrupt after file unlink and directory removal, then verify exact bytes, identity and inventory across two reopens. | Tests exercise process interruption on a live OS. They do not measure power-loss durability. |
+| GFS-R03, GFS-R18 | Native Windows coverage checks that a read-only archive keeps both its bytes and attribute after a refused removal. | Use hosted native job outcomes for platform acceptance. The trusted-directory contract still applies. |

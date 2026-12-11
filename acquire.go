@@ -14,7 +14,7 @@ import (
 
 // Config describes an active file and its archive policies. MaxBytes sets the
 // pre-write rotation threshold. Zero disables automatic rotation.
-// Retention and Gzip must remain zero until their respective milestones.
+// Retention is applied by Maintain. Gzip is reserved for a later milestone.
 type Config struct {
 	Filename  string
 	MaxBytes  int64
@@ -105,8 +105,8 @@ func validateConfig(config Config) error {
 		return fmt.Errorf("%w: limits must be nonnegative", fs.ErrInvalid)
 	}
 	// Reject settings we cannot yet honor before acquiring or creating a file.
-	if retention != (RetentionPolicy{}) || config.Gzip {
-		return fmt.Errorf("%w: retention and compression are not available yet", fs.ErrInvalid)
+	if config.Gzip {
+		return fmt.Errorf("%w: compression is not available yet", fs.ErrInvalid)
 	}
 	return nil
 }
