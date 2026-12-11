@@ -1,0 +1,25 @@
+# Devcontainer
+/.devcontainer/.toolchain
+
+# Nix build outputs
+/result
+/result-*
+
+# Build and test artifacts
+/dist/
+/bin/
+*.test
+*.test.exe
+/coverage.out
+
+# Generated logs
+*.log
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Operating system files
+.DS_Store
+Thumbs.db

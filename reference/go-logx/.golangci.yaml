@@ -1,0 +1,44 @@
+version: "2"
+
+run:
+  timeout: 3m
+  modules-download-mode: readonly
+  tests: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: none
+
+  enable:
+    # Correctness
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+
+    # Error and context semantics
+    - errorlint
+    - contextcheck
+
+    # Implementation quality
+    - gocritic
+    - bodyclose
+    - sloglint
+
+    # Security and governance
+    - gosec
+    - nolintlint
+
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
