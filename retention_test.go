@@ -223,7 +223,7 @@ func TestRetentionRefusesAmbiguousStore(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "unfinished compression":
-				for _, name := range []string{rawArchive, gzipStage} {
+				for _, name := range []string{rawArchive, gzipStage, gzipArchive} {
 					if err := os.WriteFile(filepath.Join(bad, name), []byte("preserve"), 0o600); err != nil {
 						t.Fatal(err)
 					}
