@@ -1,6 +1,6 @@
 # Acceptance test matrix
 
-This matrix tracks the approved GFS-01 contracts. GFS-02 adds a standalone native hard-link probe and engineering gates. Sink behavior cases below await implementation. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
+This matrix tracks the approved GFS-01 contracts. GFS-03 and GFS-04 cover append-only acquisition and lifecycle. The matrix retains the later archive and integration cases. GFS-03 through GFS-08 each add regression tests before the corresponding behavior. Run all filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local filesystem fault injection. Native tests exercise the real OS behavior alongside injected failure tests.
 
 | Requirement | Cases and pass criteria | First gate |
 | --- | --- | --- |
@@ -24,3 +24,14 @@ This matrix tracks the approved GFS-01 contracts. GFS-02 adds a standalone nativ
 | GFS-R18 | Require native race-enabled runs on Linux AMD64/ARM64, Windows AMD64 and macOS ARM64. Record Go version, OS, architecture, filesystem and skipped cases. Test `slog.NewJSONHandler` using the sink as an `io.Writer` in a test. In the separately approved go-logx integration, verify factory signature, cleanup/error observation, zero-sink logger, console/file levels, static enrichment and migration policy. | GFS-08, GFS-10, GFS-11 |
 
 A failing behavior must have a regression test that fails for the intended reason before the fix. Record passed, failed, skipped and unrun cases separately. Test fixtures that are unavailable on a runner leave the affected platform claim unverified. A cross-vet result provides compile-time evidence. A native race run provides runtime evidence for that OS and architecture. The GFS-02 hard-link probe qualifies only the basic filesystem primitive in the test directory. Windows sharing, interrupted sink rotation, gzip publication and recovery remain later behavioral gates. Process interruption tests provide recovery evidence with the OS still running. Neither simulation nor subprocess termination exercises power loss.
+
+## GFS-03 and GFS-04 execution evidence
+
+| Requirements | Executed locally on Linux AMD64 | Remaining qualification |
+| --- | --- | --- |
+| GFS-R01–R03 | Configuration and parent checks, symlink and FIFO rejection, Unix permission bounds and preservation, exact append, exclusive-create collision, and injected acquisition/cleanup faults. The identity-change test verifies both files survive and the rejected handle closes. | Native Windows name and case-alias fixtures and symlink checks, subject to fixture privileges. Validate inherited ACL and reparse-point behavior on supported filesystems. |
+| GFS-R04–R07 | Fault-injected write counts and suffix retry, in-flight write and concurrent close, real record-level write/sync/close concurrency, terminal state, repeated open/write/close, and single cleanup. | Repeat the suite under the native race gate on every supported runner. Rotation and maintenance concurrency remain later gates. |
+| GFS-R14–R15 | File sync and close errors remain observable. A child process appends and syncs, then the parent terminates it before close and verifies exact bytes after reopening. | This exercises interruption with the OS running. Rotation mutation points and power-loss claims are outside the evidence recorded here. |
+
+Hosted results for the current branch are tracked separately from Linux cloud
+runs and Windows cross-vet. See [project status](STATUS.md).
