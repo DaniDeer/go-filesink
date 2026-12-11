@@ -5,6 +5,10 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+export GOTOOLCHAIN=local
+test "$(go env GOVERSION)" = "go1.26.12"
+test "$(go env CGO_ENABLED)" = "1"
+
 checks=(
     verify-infrastructure.sh
     verify-formatting.sh

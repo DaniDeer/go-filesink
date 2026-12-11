@@ -1,2 +1,25 @@
 # go-filesink
-A reliable, deterministic and cross-platform file sink library for Go, focused on data integrity and explicit resource ownership.
+
+A Go file sink with explicit ownership, byte acceptance, rotation, and archive
+maintenance contracts. The repository currently contains the engineering
+foundation and a test of the filesystem prerequisite for archive publication.
+Sink behavior starts with GFS-03.
+
+## Development
+
+The canonical toolchain is Go 1.26.12 from the locked Nix flake. With Nix flakes
+enabled, run this command from the repository root.
+
+```sh
+nix develop --no-update-lock-file --command ./scripts/verify-all.sh
+```
+
+GitHub Codespaces uses [.devcontainer](.devcontainer/devcontainer.json) to
+bootstrap the same flake. The canonical gate runs formatting, static analysis,
+race tests, coverage, vulnerability checks, and offline documentation validation.
+Coverage output is generated under `dist/coverage`. The release target is at
+least 90% once production code exists. The CI workflow reports coverage without
+enforcing a numeric threshold during foundation work.
+
+See the [engineering guide](docs/ENGINEERING.md), [approved
+architecture](docs/ARCHITECTURE.md), and [milestone status](docs/STATUS.md).

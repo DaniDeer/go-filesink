@@ -8,14 +8,7 @@ TOOLCHAIN="$ROOT/.devcontainer/.toolchain"
 
 cd "$ROOT"
 
-echo "Initializing go-logx development environment"
-
-if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    echo "Using authenticated GitHub API access"
-    export NIX_CONFIG="${NIX_CONFIG:-}"$'\n'"access-tokens = github.com=${GITHUB_TOKEN}"
-else
-    echo "Using unauthenticated GitHub API access"
-fi
+echo "Initializing go-filesink development environment"
 
 if [[ ! -f flake.lock ]]; then
     echo "ERROR: flake.lock is missing"
@@ -34,6 +27,7 @@ echo "Validating development toolchain"
 export PATH="$TOOLCHAIN/bin:$PATH"
 export GOTOOLCHAIN=local
 
+test "$(go env GOVERSION)" = "go1.26.12"
 go version
 gopls version
 nixfmt --version
