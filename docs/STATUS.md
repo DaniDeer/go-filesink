@@ -1,34 +1,38 @@
 # Status — 2026-12-11
 
-## GFS-09 checkpoint
+## GFS-10 checkpoint
 
-- [PR #6](https://github.com/DaniDeer/go-filesink/pull/6) merged at
-  `6783a09ed86aa6167f618ab6d273f8f4da0753b3` from the approved head
-  `b55a07e68520350e6e8a866867ab08f1130858d9`, which passed all five
-  [PR checks](https://github.com/DaniDeer/go-filesink/actions/runs/48852048172/attempts/2).
-  Its source tree matches merged `main`. The owner authorized starting
-  GFS-09 while merged-main macOS remained queued. All five
-  [merged-main checks](https://github.com/DaniDeer/go-filesink/actions/runs/48853225120/attempts/3)
-  subsequently passed after the macOS queue cancellations.
-- The [characterization report](CHARACTERIZATION.md) records five benchmark
-  repetitions, native file ownership observations, Linux fixture descriptor
-  counts, allocation and RSS measurements, staging requirements, and the
-  security review. Maintenance contention is visible in the write timing.
-- The [acceptance matrix](ACCEPTANCE.md#gfs-09-characterization-evidence)
-  records fault-path evidence for archive ownership, identity and resource
-  cleanup. Runtime code and the dependency graph are unchanged.
+- [PR #7](https://github.com/DaniDeer/go-filesink/pull/7) merged from
+  approved head `7b37aa0c91d4fe4be7f19bb2f5c96419c016b9d4` at
+  `6535cdb82f6d5de54c7be273f431e49f364e15b4`. Its source tree matches
+  the approved head. All five
+  [merged-main jobs](https://github.com/DaniDeer/go-filesink/actions/runs/48860108187)
+  passed.
+- [Standalone release acceptance](RELEASE-READINESS.md) records the source
+  boundary, native evidence, compatibility, security review, limitations and
+  proposed first version `v0.1.0`.
+  The [release acceptance matrix](ACCEPTANCE.md#gfs-10-release-acceptance)
+  maps each standalone requirement to behavioral evidence.
+- The [GFS-11 handoff](GO-LOGX-HANDOFF.md) records downstream configuration,
+  maintenance, latency, archive migration and lifecycle decisions for a
+  separately authorized milestone.
+- GFS-10 is a documentation-only candidate. The existing
+  [GFS-09 characterization](CHARACTERIZATION.md) applies, including its
+  workload and environment limits. The acceptance PR records final head
+  and hosted checkout identity, runtime results, skips and coverage.
 
-## Verification
+## Local verification
 
-- Go 1.26.12 on Linux AMD64 passed all six locked Nix gates and three full
-  race-enabled repetitions with zero skips. Statement coverage reached
-  90.5%, meeting the 90% release coverage target on this run.
-- Go 1.26.2 independently passed the Linux AMD64 build, vet, and three race
-  repetitions. Pinned Linux and Windows build-context vulnerability scans
-  reported zero reachable findings.
-- Use the GFS-09 pull request's CI run for hosted platform acceptance.
-  Resource and performance results describe the tested environment.
-  Power-loss durability and hostile directory mutation remain outside
-  the operating contract.
+- All six locked Nix gates passed with Go 1.26.12 on Linux AMD64.
+  The three race repetitions exercised all four interruption suites.
+  Statement coverage was 90.5%, with zero test skips and zero lint findings.
+- Go 1.26.2 independently passed the Linux AMD64 build, vet and three race
+  repetitions. The pinned analysis found zero reachable vulnerabilities
+  in the Linux and Windows build contexts. The verbose module-level result
+  is recorded in the release acceptance document.
 
-The next checkpoint is GFS-09 PR review. GFS-10 awaits separate approval.
+## Distribution decision
+
+**NOT RELEASE READY for public distribution.** The owner-reserved license
+decision remains unresolved. Separate owner approval governs publication and
+GFS-11. The next checkpoint is GFS-10 PR review.
