@@ -30,12 +30,21 @@ type archiveEntry struct {
 	info fs.FileInfo
 }
 
+type storedArchive struct {
+	dir   archiveEntry
+	file  archiveEntry
+	stamp time.Time
+}
+
 type archiveScan struct {
-	root  fs.FileInfo
-	count int
-	last  uint64
-	empty []archiveEntry
-	alias archiveEntry
+	root       fs.FileInfo
+	marker     fs.FileInfo
+	count      int
+	last       uint64
+	empty      []archiveEntry
+	alias      archiveEntry
+	archives   []storedArchive
+	unfinished string
 }
 
 func archiveDir(path string) string {
@@ -68,6 +77,7 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 	if err != nil {
 		return scan, err
 	}
+	scan.marker = marker
 	if original != nil && os.SameFile(original, marker) {
 		return scan, invalidArchive(root, "active file aliases the ownership marker")
 	}
@@ -87,7 +97,7 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 	}
 	sequences := make(map[uint64]bool)
 	for _, entry := range entries {
-		sequence, ok := segmentSequence(entry.Name())
+		sequence, stamp, ok := segmentIdentity(entry.Name())
 		if !ok {
 			continue
 		}
@@ -108,6 +118,9 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 		if len(files) == 0 {
 			scan.empty = append(scan.empty, archiveEntry{dir, dirInfo})
 			continue
+		}
+		if len(files) > 1 && scan.unfinished == "" {
+			scan.unfinished = dir
 		}
 		for _, name := range []string{rawArchive, gzipArchive, gzipStage} {
 			info := files[name]
@@ -132,6 +145,13 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 				}
 			}
 			identities[key] = append(identities[key], info)
+			if len(files) == 1 {
+				scan.archives = append(scan.archives, storedArchive{
+					dir:   archiveEntry{dir, dirInfo},
+					file:  archiveEntry{file, info},
+					stamp: stamp,
+				})
+			}
 		}
 	}
 	return scan, nil
@@ -165,16 +185,16 @@ func scanSegment(dir string) (map[string]fs.FileInfo, error) {
 	return files, nil
 }
 
-func segmentSequence(name string) (uint64, bool) {
+func segmentIdentity(name string) (uint64, time.Time, bool) {
 	if len(name) != 21+len(segmentTime) || name[20] != '-' {
-		return 0, false
+		return 0, time.Time{}, false
 	}
 	sequence, err := strconv.ParseUint(name[:20], 10, 64)
 	if err != nil || sequence == 0 || fmt.Sprintf("%020d", sequence) != name[:20] {
-		return 0, false
+		return 0, time.Time{}, false
 	}
 	stamp, err := time.Parse(segmentTime, name[21:])
-	return sequence, err == nil && stamp.Format(segmentTime) == name[21:]
+	return sequence, stamp, err == nil && stamp.Format(segmentTime) == name[21:]
 }
 
 func entryIdentity(path string, mode fs.FileMode) (fs.FileInfo, error) {

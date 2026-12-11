@@ -15,8 +15,14 @@ directory and same-filesystem hard-link support. A valid active file can
 still be opened when its archive directory name exceeds the component limit.
 Explicit rotation fails without changing the active file. With automatic
 rotation enabled, the triggering write returns zero bytes and the error.
-Writes that fit the current segment can still proceed. Retention and gzip
-settings require their respective milestones.
+Writes that fit the current segment can still proceed.
+
+Configure `Config.Retention` to limit archive count, age, or bytes. Call
+`Maintain` explicitly to apply the policy. It validates the archive store
+before removing expired archives, then prunes oldest sequences until the
+count and byte limits are met. Zero disables each limit. The current
+milestone supports retention of completed archives. Gzip compression
+requires its own milestone.
 
 ## Development
 

@@ -9,13 +9,14 @@ import (
 // Sink owns an append handle and serializes its operations. Its zero value is
 // closed. A Sink must not be copied after first use.
 type Sink struct {
-	mu       sync.Mutex
-	file     activeFile
-	path     string
-	size     int64
-	maxBytes int64
-	failure  error
-	closeErr error
+	mu        sync.Mutex
+	file      activeFile
+	path      string
+	size      int64
+	maxBytes  int64
+	retention RetentionPolicy
+	failure   error
+	closeErr  error
 }
 
 // Open validates the archive store and recovers recognized interrupted
@@ -29,7 +30,7 @@ func Open(config Config) (*Sink, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes}, nil
+	return &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes, retention: config.Retention}, nil
 }
 
 // Write appends p and returns the actual number of bytes accepted by the file.
