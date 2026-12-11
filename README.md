@@ -28,6 +28,41 @@ gzip member by a no-replace hard link. Recovery checks published bytes against
 surviving raw data before discarding the raw name. The recovery guarantee
 covers process interruption with the OS running.
 
+## Use with structured logging
+
+Pass the sink as the `io.Writer` to `slog.NewJSONHandler`. Each JSON record
+is a single write. Automatic rotation occurs before a record would cross the
+configured threshold, so a successful record stays in one segment. See the
+[runnable example](example_test.go).
+
+| Setting | Default and units |
+| --- | --- |
+| `Filename` | Required. Relative paths resolve when opened. |
+| `MaxBytes` | Bytes in the active file. Zero disables automatic rotation. |
+| `Retention.MaxBackups` | Number of completed archives. Zero disables the count limit. |
+| `Retention.MaxAge` | A `time.Duration` measured from rotation. Zero disables expiration. |
+| `Retention.MaxTotalBytes` | Logical bytes in completed raw or gzip files. Zero disables the byte limit. |
+| `Gzip` | False. Enable it to compress raw archives during maintenance. |
+
+| Operation | Guarantee |
+| --- | --- |
+| `Write` | Reports bytes accepted by the file API. Consider only the unaccepted suffix for a retry. |
+| `Sync` | Requests synchronization of the active file and reports the result. Directory metadata and power-loss durability are outside this guarantee. |
+| `Maintain` | Synchronously recovers interrupted compression, optionally compresses, then applies retention. An error stops the pass and preserves completed progress. |
+| `Close` | Releases the active handle once. Repeated calls return the original cleanup result. Synchronization and maintenance are explicit operations. |
+
+`slog.Logger` methods discard handler errors. If delivery errors matter,
+call `Handler.Handle` and check its result, or supply an `io.Writer` wrapper
+that observes and reports write errors through a separate destination.
+`Open`, `Sync`, `Maintain`, and `Close` return their own errors directly.
+
+Run `Maintain` after explicit rotation or on an application-owned schedule
+for automatic rotation. Choose the interval according to archive growth,
+temporary disk space, and how long writes can wait during maintenance.
+On shutdown, stop producers and the scheduler, wait for their outstanding
+work, call `Sync` if needed, and call `Close` even if an earlier operation
+failed. Report cleanup errors separately from accepted writes.
+
 ## Development
 
 The canonical toolchain is Go 1.26.12 from the locked Nix flake. With Nix flakes

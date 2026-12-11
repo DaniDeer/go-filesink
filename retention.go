@@ -9,7 +9,9 @@ import (
 
 // Maintain synchronously recovers interrupted compression, compresses raw
 // archives when enabled, and applies retention. It stops at the first error
-// and keeps completed progress.
+// and keeps completed progress. It may block writes and skips pruning when
+// recovery or compression fails. The caller schedules maintenance and handles
+// its errors.
 func (s *Sink) Maintain() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

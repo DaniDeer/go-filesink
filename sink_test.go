@@ -152,8 +152,13 @@ func checkClosed(t *testing.T, sink *Sink) {
 			t.Fatalf("closed write = (%d, %v)", n, err)
 		}
 	}
-	if err := sink.Sync(); !errors.Is(err, fs.ErrClosed) {
-		t.Fatalf("closed sync = %v", err)
+	for _, call := range []struct {
+		op string
+		fn func() error
+	}{{"Sync", sink.Sync}, {"Rotate", sink.Rotate}, {"Maintain", sink.Maintain}} {
+		if err := call.fn(); !errors.Is(err, fs.ErrClosed) {
+			t.Fatalf("%s after Close = %v, want fs.ErrClosed", call.op, err)
+		}
 	}
 }
 

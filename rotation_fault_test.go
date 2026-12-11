@@ -3,10 +3,12 @@ package filesink
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func seededSink(t *testing.T) (*Sink, string) {
@@ -73,7 +75,15 @@ func TestRotateFailedUnlinkRecoveredByOpen(t *testing.T) {
 	if err := sink.rotateLocked(ops); !errors.Is(err, fault) || !errors.Is(err, ErrFailed) {
 		t.Fatalf("rotation = %v, want terminal unlink failure", err)
 	}
+	handler := slog.NewJSONHandler(sink, nil)
+	record := slog.NewRecord(time.Time{}, slog.LevelInfo, "rejected event", 0)
+	if err := handler.Handle(t.Context(), record); !errors.Is(err, ErrFailed) || !errors.Is(err, fault) {
+		t.Fatalf("Handle on failed sink = %v, want ErrFailed and original cause", err)
+	}
 	assertFailedSink(t, sink, fault)
+	if err := handler.Handle(t.Context(), record); !errors.Is(err, fs.ErrClosed) || errors.Is(err, ErrFailed) {
+		t.Fatalf("Handle after Close = %v, want fs.ErrClosed", err)
+	}
 	assertArchives(t, dir, "original")
 	assertContents(t, dir, "active", "original")
 	reopened, err := Open(Config{Filename: sink.path})

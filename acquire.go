@@ -12,20 +12,33 @@ import (
 	"time"
 )
 
-// Config describes an active file and its archive policies. MaxBytes sets the
-// pre-write rotation threshold. Zero disables automatic rotation.
-// Maintain applies retention and compresses raw archives when Gzip is true.
+// Config describes an active file and its archive policies.
+// Negative limits are invalid.
 type Config struct {
-	Filename  string
-	MaxBytes  int64
+	// Filename is required. Open resolves relative paths against the working
+	// directory at acquisition. The parent directory must already exist.
+	Filename string
+	// MaxBytes is the active file size threshold in bytes. Zero disables
+	// automatic rotation. A write larger than the threshold can occupy an
+	// entire segment.
+	MaxBytes int64
+	// Retention supplies archive limits for explicit Maintain calls.
 	Retention RetentionPolicy
-	Gzip      bool
+	// Gzip enables compression of raw archives during Maintain. When false,
+	// Maintain still reconciles interrupted compression.
+	Gzip bool
 }
 
-// RetentionPolicy describes limits for archived segments.
+// RetentionPolicy describes limits for completed archives. Zero disables each
+// limit. Maintain applies age first, then prunes oldest sequences until both
+// capacity limits fit.
 type RetentionPolicy struct {
-	MaxBackups    int
-	MaxAge        time.Duration
+	// MaxBackups counts completed archives.
+	MaxBackups int
+	// MaxAge is the time since rotation. An archive expires at this age.
+	MaxAge time.Duration
+	// MaxTotalBytes is the sum of logical published file sizes in bytes.
+	// It excludes the active file and staging files.
 	MaxTotalBytes int64
 }
 

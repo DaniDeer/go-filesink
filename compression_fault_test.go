@@ -110,6 +110,63 @@ type faultReadCloser struct {
 	readErr, closeErr error
 }
 
+func TestGzipRecoveryPreservesBothArchivesOnReaderCleanupFailure(t *testing.T) {
+	for _, openFailure := range []bool{false, true} {
+		name := "both readers fail to close"
+		if openFailure {
+			name = "published open fails and raw close fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			sink, dir, root := retentionFixture(t, RetentionPolicy{MaxBackups: 1})
+			const raw = "source to preserve"
+			published := string(gzipBytes(t, []byte(raw)))
+			older := retentionSegment(t, root, 1, time.Now(), map[string]string{rawArchive: "preserve"})
+			segment := retentionSegment(t, root, 2, time.Now(), map[string]string{
+				rawArchive: raw, gzipArchive: published,
+			})
+			if err := os.Link(filepath.Join(segment, gzipArchive), filepath.Join(segment, gzipStage)); err != nil {
+				t.Fatal(err)
+			}
+			rawClose := errors.New("raw reader close fault")
+			publishedFault := errors.New("published reader fault")
+			ops := filesystemCompression()
+			open := ops.open
+			ops.open = func(path string, expected fs.FileInfo) (io.ReadCloser, error) {
+				isRaw := filepath.Base(path) == rawArchive
+				if openFailure && !isRaw {
+					return nil, publishedFault
+				}
+				file, err := open(path, expected)
+				if err != nil {
+					return nil, err
+				}
+				closeErr := publishedFault
+				if isRaw {
+					closeErr = rawClose
+				}
+				return &faultReadCloser{ReadCloser: file, closeErr: closeErr}, nil
+			}
+
+			if err := sink.maintainArchives(time.Now(), ops); !errors.Is(err, rawClose) ||
+				!errors.Is(err, publishedFault) || errors.Is(err, ErrFailed) {
+				t.Fatalf("maintenance = %v, want both I/O causes", err)
+			}
+			assertContents(t, segment, rawArchive, raw)
+			assertContents(t, segment, gzipArchive, published)
+			assertContents(t, segment, gzipStage, published)
+			assertContents(t, older, rawArchive, "preserve")
+			assertContents(t, dir, "active", "active bytes")
+			if err := sink.Maintain(); err != nil {
+				t.Fatal(err)
+			}
+			assertDecoded(t, segment, []byte(raw))
+			if _, err := os.Lstat(older); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("oldest archive after retry: %v", err)
+			}
+		})
+	}
+}
+
 func (f *faultReadCloser) Read(p []byte) (int, error) {
 	if f.readErr != nil {
 		return 0, f.readErr

@@ -28,6 +28,14 @@ func gzipBytes(t *testing.T, data []byte) []byte {
 
 func assertDecoded(t *testing.T, dir string, want []byte) {
 	t.Helper()
+	got := readGzipArchive(t, dir, int64(len(want))+1)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("decoded bytes differ: length %d, want %d", len(got), len(want))
+	}
+}
+
+func readGzipArchive(t *testing.T, dir string, limit int64) []byte {
+	t.Helper()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -40,13 +48,11 @@ func assertDecoded(t *testing.T, dir string, want []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, readErr := io.ReadAll(io.LimitReader(reader, int64(len(want))+1))
+	got, readErr := io.ReadAll(io.LimitReader(reader, limit))
 	if err := errors.Join(readErr, reader.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("decoded bytes differ: length %d, want %d", len(got), len(want))
-	}
+	return got
 }
 
 func TestMaintainCompressesRotatedBinaryArchive(t *testing.T) {
@@ -138,6 +144,7 @@ func TestMaintainRejectsAmbiguousCompressedData(t *testing.T) {
 		name string
 		data []byte
 	}{
+		{"invalid header", []byte("not a gzip member")},
 		{"truncated", valid[:len(valid)-1]},
 		{"bad checksum", checksum},
 		{"different same length", gzipBytes(t, []byte("other bytes"))},

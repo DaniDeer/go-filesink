@@ -22,7 +22,7 @@ type Sink struct {
 
 // Open validates the archive store and recovers recognized interrupted
 // rotations before acquiring a regular file for append, creating it
-// exclusively if absent.
+// exclusively if absent. It returns a nil sink on error.
 // The parent must exist. The caller must control directory mutation and be the
 // file's only writer across all path aliases. On Windows, new files inherit the
 // directory's ACL and the path must resolve through a drive-letter volume.
@@ -34,8 +34,10 @@ func Open(config Config) (*Sink, error) {
 	return &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes, retention: config.Retention, gzip: config.Gzip}, nil
 }
 
-// Write appends p and returns the actual number of bytes accepted by the file.
-// If a write is partial, the caller can decide whether to retry its suffix.
+// Write appends p to one segment and returns the actual number of bytes
+// accepted by the file. A failed pre-write rotation accepts zero bytes. If a
+// write is partial, the caller can decide whether to retry its suffix.
+// Write does not sync the newly accepted bytes or run maintenance.
 func (s *Sink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,7 +64,8 @@ func (s *Sink) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Sync asks the operating system to synchronize the active file.
+// Sync asks the operating system to synchronize the active file and reports
+// the result. It does not synchronize archive directory metadata.
 func (s *Sink) Sync() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +80,8 @@ func (s *Sink) Sync() error {
 }
 
 // Close releases the active file once and returns the same result on subsequent
-// calls. Use Sync before Close to request synchronization explicitly.
+// calls. It does not sync or run maintenance. After Close, operations other than
+// Close return an error matching fs.ErrClosed.
 func (s *Sink) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
