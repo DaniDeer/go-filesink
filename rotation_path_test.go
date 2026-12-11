@@ -51,8 +51,10 @@ func TestRotationWithUnrepresentableArchivePath(t *testing.T) {
 					t.Errorf("failed pre-write rotation accepted %d bytes", n)
 				}
 			}
-			if !errors.Is(err, pathErr.Err) || errors.Is(err, ErrFailed) {
-				t.Fatalf("rotation = %v, want recoverable %v", err, pathErr.Err)
+			var rotationErr *fs.PathError
+			if !errors.As(err, &rotationErr) || rotationErr.Path != archiveDir(path) ||
+				!componentLimitError(rotationErr.Err) || errors.Is(err, ErrFailed) {
+				t.Fatalf("rotation = %v, want recoverable archive name error", err)
 			}
 			assertContents(t, dir, name, "seed")
 			if !os.SameFile(before, fileIdentity(t, path)) {
@@ -124,10 +126,10 @@ func componentLimitError(err error) bool {
 	if errors.Is(err, syscall.ENAMETOOLONG) {
 		return true
 	}
-	// The fixture parent exists and the candidate contains only valid
-	// characters. Windows may report PATH_NOT_FOUND for an overlong name.
+	// The fixture parent exists and the ASCII candidates have no invalid
+	// characters. Windows can report invalid name for an overlong name.
 	return runtime.GOOS == "windows" &&
-		(errors.Is(err, syscall.Errno(206)) || errors.Is(err, fs.ErrNotExist))
+		(archivePathLengthError(err) || errors.Is(err, fs.ErrNotExist))
 }
 
 func fileIdentity(t *testing.T, path string) fs.FileInfo {

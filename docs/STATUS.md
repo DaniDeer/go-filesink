@@ -19,7 +19,10 @@
 - Rotation requires a trusted parent and a single owner. The sibling
   archive directory name must fit the filesystem's path limits. A definite
   archive component length error during lookup does not prevent opening a
-  valid active file. The first rotation attempt returns the filesystem
+  valid active file. Unix checks the component relative to its parent.
+  Windows checks the parent volume's component limit before treating an
+  invalid-name error as a length failure. The first rotation attempt
+  returns the filesystem
   error before mutating the active file. An automatic trigger accepts zero
   bytes, and the same sink can still append writes that fit. Permission,
   ambiguous-state, and other recovery errors still fail acquisition. Some
