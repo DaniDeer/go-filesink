@@ -6,7 +6,7 @@ Read `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` and `docs
 
 - English source, comments, commits and repository documentation. German owner-facing summaries are welcome.
 - Standard library only for production. No dependency on go-logx, slog, errx or telemetry frameworks. Prefer native io and error contracts.
-- Canonical Nix development environment, Go 1.26.12 baseline and proposed minimum 1.26.2; no toolchain upgrade without approval. Use GOTOOLCHAIN=local and readonly module mode for verification. The release coverage target is at least 90%. Measure coverage before enforcing a numeric CI threshold. The license remains pending owner approval.
+- Canonical Nix development environment, Go 1.26.12 baseline and proposed minimum 1.26.2; no toolchain upgrade without approval. Use GOTOOLCHAIN=local and readonly module mode for verification. The release coverage target is at least 90%. Measure coverage before enforcing a numeric CI threshold. The owner selected MIT; see LICENSE. License selection does not authorize release publication.
 - Work on one approved milestone at a time. Establish failing regression tests before fixing defects; then run focused and integrated gates. Never weaken tests or disable race detection to pass.
 - Preserve data over convenience. No destructive tests outside isolated temporary directories. Do not use real service logs, credentials or enterprise resources.
 - No implicit network services, unbounded queues, global mutable configuration or unmanaged goroutines. Keep API small; avoid speculative abstractions.

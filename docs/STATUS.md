@@ -1,4 +1,4 @@
-# Status — 2026-12-11
+# Status — 2026-12-12
 
 ## GFS-10 checkpoint
 
@@ -33,6 +33,8 @@
 
 ## Distribution decision
 
-**NOT RELEASE READY for public distribution.** The owner-reserved license
-decision remains unresolved. Separate owner approval governs publication and
-GFS-11. The next checkpoint is GFS-10 PR review.
+**NOT RELEASE READY for public distribution.** The owner selected MIT and
+the root [LICENSE](../LICENSE) records its terms. License selection is
+resolved; separate owner approval governs release publication and GFS-11.
+This licensing-only change does not authorize either. The next checkpoint is
+review of the MIT license alignment PR.
