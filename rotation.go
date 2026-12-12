@@ -33,14 +33,18 @@ func (s *Sink) Rotate() error {
 	}
 	defer s.release(false)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.operationError("rotate"); err != nil {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if err := s.operationErrorLocked("rotate"); err != nil {
 		return err
 	}
 	return s.rotateLocked(filesystemRotation())
 }
 
+// rotateLocked requires activeMu followed by storeMu and publishes activeID
+// before either lock is released.
 func (s *Sink) rotateLocked(ops rotationOps) error {
 	if s.size == 0 {
 		return nil
@@ -49,7 +53,10 @@ func (s *Sink) rotateLocked(ops rotationOps) error {
 	if err != nil {
 		return s.failRotation(errors.Join(err, s.file.Close()))
 	}
-	reservation, err := reserveArchive(s.path, before, ops)
+	if s.activeID == nil || !os.SameFile(s.activeID, before) {
+		return s.failRotation(invalidArchive(s.path, "published active identity changed"))
+	}
+	reservation, err := s.reserveArchiveLocked(before, ops)
 	if err != nil {
 		return err
 	}
@@ -76,7 +83,7 @@ func (s *Sink) rotateLocked(ops rotationOps) error {
 		if reopenErr != nil {
 			return s.failRotation(errors.Join(err, reopenErr, cleanup()))
 		}
-		s.file, s.size = file, size
+		s.file, s.size, s.activeID = file, size, before
 		return errors.Join(err, cleanup())
 	}
 
@@ -90,32 +97,115 @@ func (s *Sink) rotateLocked(ops rotationOps) error {
 	if err != nil {
 		return s.failRotation(err)
 	}
-	s.file, s.size = file, size
+	identity, err := checkOpenedFile(s.path, file, nil)
+	if err != nil {
+		return s.failRotation(errors.Join(err, file.Close()))
+	}
+	s.file, s.size, s.activeID = file, size, identity
 	return nil
 }
 
 func (s *Sink) failRotation(cause error) error {
 	s.file = nil
-	s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
+	if s.failure == nil {
+		s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
+	}
 	return s.failure
 }
 
+// reserveArchiveLocked runs with activeMu then storeMu held. The initial scan
+// proves that the cached namespace identities have not been replaced. The
+// second scan publishes identities for a root created by this rotation.
+func (s *Sink) reserveArchiveLocked(original fs.FileInfo, ops rotationOps) (archiveEntry, error) {
+	scan, err := scanArchivesWithReservations(s.path, original, false, s.reservations)
+	if err != nil {
+		return archiveEntry{}, err
+	}
+	if err := s.validateStoreSnapshotLocked(scan, false); err != nil {
+		return archiveEntry{}, err
+	}
+	s.lastSequence = scan.last
+	entry, err := reserveArchiveValidated(s.path, original, ops, s.lastSequence, func(scan archiveScan, initialized bool) error {
+		if initialized && s.archiveRoot == nil && scan.root != nil {
+			if err := s.validateStoreSnapshotLocked(scan, true); err != nil {
+				return err
+			}
+			s.archiveRoot, s.markerID = scan.root, scan.marker
+			return nil
+		}
+		return s.validateStoreSnapshotLocked(scan, false)
+	})
+	if err != nil {
+		return archiveEntry{}, err
+	}
+	scan, err = scanArchivesWithReservations(s.path, original, false, s.reservations)
+	if err != nil {
+		return archiveEntry{}, err
+	}
+	if err := s.validateStoreSnapshotLocked(scan, true); err != nil {
+		return archiveEntry{}, err
+	}
+	s.archiveRoot, s.markerID = scan.root, scan.marker
+	if sequence, _, ok := segmentIdentity(filepath.Base(entry.path)); ok {
+		s.lastSequence = max(s.lastSequence, sequence)
+	}
+	return entry, nil
+}
+
+func (s *Sink) validateStoreSnapshotLocked(scan archiveScan, allowInitialization bool) error {
+	if !s.storeReady {
+		return invalidArchive(archiveDir(s.path), "archive identity state is not initialized")
+	}
+	root, marker := s.archiveRoot, s.markerID
+	if root == nil {
+		if scan.root != nil && !allowInitialization {
+			return invalidArchive(archiveDir(s.path), "archive root appeared after Open")
+		}
+	} else if scan.root == nil || !os.SameFile(root, scan.root) {
+		return invalidArchive(archiveDir(s.path), "archive root identity changed")
+	}
+	if marker == nil {
+		if scan.marker != nil && !allowInitialization {
+			return invalidArchive(filepath.Join(archiveDir(s.path), archiveMarker), "ownership marker appeared after Open")
+		}
+	} else if scan.marker == nil || !os.SameFile(marker, scan.marker) {
+		return invalidArchive(filepath.Join(archiveDir(s.path), archiveMarker), "ownership marker identity changed")
+	}
+	return nil
+}
+
 func reserveArchive(active string, original fs.FileInfo, ops rotationOps) (archiveEntry, error) {
+	return reserveArchiveValidated(active, original, ops, 0, nil)
+}
+
+func reserveArchiveValidated(active string, original fs.FileInfo, ops rotationOps, sequenceBase uint64, validate func(archiveScan, bool) error) (archiveEntry, error) {
 	root := archiveDir(active)
 	timestamp := time.Now().UTC().Format(segmentTime)
 	var sequence uint64
+	createdRoot := false
 	for range segmentRetries {
 		scan, err := scanArchives(active, original, false)
 		if err != nil {
 			return archiveEntry{}, err
 		}
+		if validate != nil {
+			if err := validate(scan, false); err != nil {
+				return archiveEntry{}, err
+			}
+		}
 		if scan.root == nil {
 			if err := createArchiveRoot(root, active, ops.mkdir); err != nil {
 				return archiveEntry{}, err
 			}
+			createdRoot = true
 			scan, err = scanArchives(active, original, false)
 			if err != nil {
 				return archiveEntry{}, err
+			}
+			if validate != nil {
+				if err := validate(scan, createdRoot); err != nil {
+					return archiveEntry{}, err
+				}
 			}
 			if scan.root == nil {
 				return archiveEntry{}, invalidArchive(root, "store disappeared during initialization")
@@ -130,7 +220,7 @@ func reserveArchive(active string, original fs.FileInfo, ops rotationOps) (archi
 		if scan.count >= archiveLimit {
 			return archiveEntry{}, invalidArchive(root, "no room for another segment")
 		}
-		sequence = max(sequence, scan.last)
+		sequence = max(sequence, scan.last, sequenceBase)
 		if sequence == math.MaxUint64 {
 			return archiveEntry{}, invalidArchive(root, "segment sequence exhausted")
 		}

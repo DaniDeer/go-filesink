@@ -1,30 +1,39 @@
 package filesink
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"sync"
 )
 
 // Sink owns an append handle, admits operations through its lifecycle gate, and
-// serializes filesystem operations through mu. Its zero value is closed. A Sink
-// must not be copied after first use.
+// serializes filesystem operations through activeMu. Its zero value is closed.
+// A Sink must not be copied after first use.
 type Sink struct {
-	mu          sync.Mutex
-	lifeMu      sync.Mutex
-	lifeCond    *sync.Cond
-	lifecycle   lifecycleState
-	inFlight    int
-	maintaining bool
-	closeDone   chan struct{}
-	file        activeFile
-	path        string
-	size        int64
-	maxBytes    int64
-	retention   RetentionPolicy
-	gzip        bool
-	failure     error
-	closeErr    error
+	activeMu     sync.Mutex
+	storeMu      sync.Mutex
+	lifeMu       sync.Mutex
+	lifeCond     *sync.Cond
+	lifecycle    lifecycleState
+	inFlight     int
+	maintaining  bool
+	closeDone    chan struct{}
+	file         activeFile
+	path         string
+	size         int64
+	activeID     fs.FileInfo
+	storeReady   bool
+	archiveRoot  fs.FileInfo
+	markerID     fs.FileInfo
+	lastSequence uint64
+	reservations map[string]*archiveReservation
+	maxBytes     int64
+	retention    RetentionPolicy
+	gzip         bool
+	failure      error
+	closeErr     error
 }
 
 type lifecycleState uint8
@@ -46,7 +55,20 @@ func Open(config Config) (*Sink, error) {
 	if err != nil {
 		return nil, err
 	}
-	sink := &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes, retention: config.Retention, gzip: config.Gzip}
+	activeID, err := checkOpenedFile(path, file, nil)
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	scan, err := scanArchives(path, activeID, true)
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	sink := &Sink{
+		file: file, path: path, size: size, activeID: activeID,
+		storeReady: true, archiveRoot: scan.root, markerID: scan.marker,
+		lastSequence: scan.last, reservations: make(map[string]*archiveReservation),
+		maxBytes: config.MaxBytes, retention: config.Retention, gzip: config.Gzip,
+	}
 	sink.initLifecycle()
 	return sink, nil
 }
@@ -103,8 +125,8 @@ func (s *Sink) Write(p []byte) (int, error) {
 	}
 	defer s.release(false)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
 
 	if err := s.operationError("write"); err != nil {
 		return 0, err
@@ -113,6 +135,11 @@ func (s *Sink) Write(p []byte) (int, error) {
 		return 0, nil
 	}
 	if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
+		s.storeMu.Lock()
+		defer s.storeMu.Unlock()
+		if err := s.operationErrorLocked("write"); err != nil {
+			return 0, err
+		}
 		if err := s.rotateLocked(filesystemRotation()); err != nil {
 			return 0, err
 		}
@@ -140,8 +167,8 @@ func (s *Sink) Sync() error {
 }
 
 func (s *Sink) syncAdmitted() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
 
 	if err := s.operationError("sync"); err != nil {
 		return err
@@ -179,7 +206,7 @@ func (s *Sink) Close() error {
 	}
 	s.lifeMu.Unlock()
 
-	s.mu.Lock()
+	s.activeMu.Lock()
 	var cleanupErr error
 	if s.file != nil {
 		if err := s.file.Close(); err != nil {
@@ -187,7 +214,7 @@ func (s *Sink) Close() error {
 		}
 		s.file = nil
 	}
-	s.mu.Unlock()
+	s.activeMu.Unlock()
 
 	s.lifeMu.Lock()
 	s.closeErr = cleanupErr
@@ -199,11 +226,32 @@ func (s *Sink) Close() error {
 }
 
 func (s *Sink) operationError(op string) error {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	return s.operationErrorLocked(op)
+}
+
+// operationErrorLocked requires activeMu and storeMu. Every filesystem
+// operation takes activeMu first; this is the temporary full-serialization
+// mechanism while archive/store state has its own ownership domain.
+func (s *Sink) operationErrorLocked(op string) error {
 	if s.failure != nil {
 		return pathError(op, s.path, s.failure)
 	}
 	if s.file == nil {
 		return pathError(op, s.path, fs.ErrClosed)
 	}
+	if s.activeID != nil {
+		if _, err := checkOpenedFile(s.path, s.file, s.activeID); err != nil {
+			return s.failActiveLocked(op, err)
+		}
+	}
 	return nil
+}
+
+func (s *Sink) failActiveLocked(op string, cause error) error {
+	if s.failure == nil {
+		s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
+	}
+	return pathError(op, s.path, s.failure)
 }

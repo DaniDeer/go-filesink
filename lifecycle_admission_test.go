@@ -44,6 +44,7 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 		writeDone <- writeResult{n, err}
 	}()
 	awaitSignal(t, started)
+	statsBeforeRejected := fixture.stats.Load()
 
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- fixture.sink.Close() }()
@@ -63,8 +64,8 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 	if got := writes.Load(); got != 1 {
 		t.Fatalf("file writes before admitted write released = %d, want 1", got)
 	}
-	if got := fixture.stats.Load(); got != 0 {
-		t.Fatalf("filesystem stats during rejected operations = %d, want 0", got)
+	if got := fixture.stats.Load(); got != statsBeforeRejected {
+		t.Fatalf("filesystem stats during rejected operations = %d, before rejection %d", got, statsBeforeRejected)
 	}
 	if got := fixture.syncs.Load(); got != 0 {
 		t.Fatalf("sync calls during rejected operations = %d, want 0", got)
@@ -114,11 +115,11 @@ func TestCloseWaitsForAdmittedOperationQueuedOnOperationMutex(t *testing.T) {
 		return fixture.file.Close()
 	}
 
-	fixture.sink.mu.Lock()
+	fixture.sink.activeMu.Lock()
 	locked := true
 	defer func() {
 		if locked {
-			fixture.sink.mu.Unlock()
+			fixture.sink.activeMu.Unlock()
 		}
 	}()
 	syncDone := make(chan error, 1)
@@ -143,7 +144,7 @@ func TestCloseWaitsForAdmittedOperationQueuedOnOperationMutex(t *testing.T) {
 		t.Fatalf("file calls before releasing operation mutex: sync=%d close=%d", fixture.syncs.Load(), fixture.closes.Load())
 	}
 
-	fixture.sink.mu.Unlock()
+	fixture.sink.activeMu.Unlock()
 	locked = false
 	if err := awaitValue(t, syncDone); err != nil {
 		t.Fatalf("admitted Sync = %v", err)
@@ -213,14 +214,14 @@ func TestMaintainCallersProgressWhenSingleFlightSlotBecomesAvailable(t *testing.
 		}
 		seen[result.name] = true
 	}
-	if len(seen) != 3 || statCalls.Load() != 3 {
-		t.Fatalf("completed Maintains = %v, active-file stats = %d; want three of each", seen, statCalls.Load())
+	if len(seen) != 3 || statCalls.Load() != 6 {
+		t.Fatalf("completed Maintains = %v, active-file stats = %d; want three calls each checking active identity and opening maintenance", seen, statCalls.Load())
 	}
 	if err := fixture.sink.Close(); err != nil {
 		t.Fatalf("Close = %v", err)
 	}
-	if got := fixture.stats.Load(); got != 3 {
-		t.Fatalf("active-file stat calls = %d, want three", got)
+	if got := fixture.stats.Load(); got != 6 {
+		t.Fatalf("active-file stat calls = %d, want six", got)
 	}
 }
 
@@ -284,17 +285,15 @@ func TestCloseRejectsMultipleMaintainCallersQueuedBehindBlockedMaintenance(t *te
 	if err := awaitValue(t, closeDone); err != nil {
 		t.Fatalf("Close = %v", err)
 	}
-	if got := statCalls.Load(); got != 1 {
-		t.Fatalf("active-file stats after close = %d, want one", got)
+	if got := statCalls.Load(); got != 2 {
+		t.Fatalf("active-file stats after close = %d, want the admitted call's two identity checks", got)
 	}
 }
 
 func TestAdmissionIsReleasedAfterOperationErrors(t *testing.T) {
 	fixture := newLifecycleFixture(t)
 	writeErr := errors.New("write fault")
-	statErr := errors.New("stat fault")
 	writes := 0
-	stats := 0
 	fixture.handle.write = func(p []byte) (int, error) {
 		writes++
 		if writes == 1 {
@@ -302,24 +301,47 @@ func TestAdmissionIsReleasedAfterOperationErrors(t *testing.T) {
 		}
 		return fixture.file.Write(p)
 	}
-	fixture.handle.stat = func() (fs.FileInfo, error) {
-		stats++
-		if stats == 1 {
-			return nil, statErr
-		}
-		return fixture.file.Stat()
-	}
 	if n, err := fixture.sink.Write([]byte("fault")); n != 0 || !errors.Is(err, writeErr) {
 		t.Fatalf("failed Write = (%d, %v)", n, err)
 	}
 	if n, err := fixture.sink.Write([]byte("ok")); n != 2 || err != nil {
 		t.Fatalf("Write after error = (%d, %v)", n, err)
 	}
-	if err := fixture.sink.Maintain(); !errors.Is(err, statErr) {
-		t.Fatalf("failed Maintain = %v", err)
+	root := archiveDir(fixture.path)
+	if err := createArchiveRoot(root, fixture.path, os.Mkdir); err != nil {
+		t.Fatal(err)
+	}
+	segment := filepath.Join(root, "00000000000000000001-20261212T000000.000000000Z")
+	if err := os.Mkdir(segment, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(segment, "unexpected"), []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.sink.storeMu.Lock()
+	rootInfo, err := entryIdentity(root, fs.ModeDir)
+	var markerInfo fs.FileInfo
+	if err == nil {
+		markerInfo, err = readMarker(root, markerContents(fixture.path))
+	}
+	if err == nil {
+		fixture.sink.archiveRoot, fixture.sink.markerID = rootInfo, markerInfo
+	}
+	fixture.sink.storeMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.sink.Maintain(); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("failed Maintain = %v, want malformed archive error", err)
+	}
+	if err := os.Remove(filepath.Join(segment, "unexpected")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(segment); err != nil {
+		t.Fatal(err)
 	}
 	if err := fixture.sink.Maintain(); err != nil {
-		t.Fatalf("Maintain after error = %v", err)
+		t.Fatalf("Maintain after archive error = %v", err)
 	}
 	if err := fixture.sink.Close(); err != nil {
 		t.Fatalf("Close = %v", err)
@@ -355,11 +377,11 @@ func TestClosingRejectionPrecedesTerminalHealth(t *testing.T) {
 	fixture := newLifecycleFixture(t)
 	t.Cleanup(func() { _ = fixture.sink.Close() })
 	fixture.sink.failure = errors.Join(ErrFailed, errors.New("terminal active fault"))
-	fixture.sink.mu.Lock()
+	fixture.sink.activeMu.Lock()
 	locked := true
 	defer func() {
 		if locked {
-			fixture.sink.mu.Unlock()
+			fixture.sink.activeMu.Unlock()
 		}
 	}()
 	closeDone := make(chan error, 1)
@@ -368,7 +390,7 @@ func TestClosingRejectionPrecedesTerminalHealth(t *testing.T) {
 	if n, err := fixture.sink.Write([]byte("rejected")); n != 0 || !errors.Is(err, fs.ErrClosed) || errors.Is(err, ErrFailed) {
 		t.Fatalf("Write after admission closed = (%d, %v), want fs.ErrClosed only", n, err)
 	}
-	fixture.sink.mu.Unlock()
+	fixture.sink.activeMu.Unlock()
 	locked = false
 	if err := awaitValue(t, closeDone); err != nil {
 		t.Fatalf("Close = %v", err)
@@ -441,7 +463,14 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		return file.Stat()
 	}
 	fixture.handle = handle
-	fixture.sink = &Sink{file: handle, path: path}
+	activeID, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.sink = &Sink{
+		file: handle, path: path, activeID: activeID, storeReady: true,
+		reservations: make(map[string]*archiveReservation),
+	}
 	fixture.sink.initLifecycle()
 	t.Cleanup(func() { _ = fixture.sink.Close() })
 	return fixture

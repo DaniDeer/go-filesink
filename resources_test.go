@@ -96,6 +96,7 @@ func exerciseResourceLifecycle(t *testing.T, dir string, iteration int) {
 		if err := sink.maintainArchives(time.Now(), ops); !errors.Is(err, fault) {
 			t.Fatalf("%s = %v, want injected failure", step, err)
 		}
+		assertNoLiveReservations(t, sink)
 		assertResourceHandlesClosed(t, handles)
 		assertFixtureDescriptors(t, dir, 1)
 		failRecoveryOpen = true

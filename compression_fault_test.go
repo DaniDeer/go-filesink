@@ -84,6 +84,7 @@ func TestCompressionFailuresPreserveRawAndSkipRetention(t *testing.T) {
 			if err := sink.maintainArchives(time.Now(), ops); !errors.Is(err, fault) || errors.Is(err, ErrFailed) {
 				t.Fatalf("maintenance = %v, want the recoverable %s error", err, step)
 			}
+			assertNoLiveReservations(t, sink)
 			assertContents(t, first, rawArchive, raw)
 			assertContents(t, other, rawArchive, "newest")
 			assertContents(t, dir, "active", "active bytes")
@@ -151,6 +152,7 @@ func TestGzipRecoveryPreservesBothArchivesOnReaderCleanupFailure(t *testing.T) {
 				!errors.Is(err, publishedFault) || errors.Is(err, ErrFailed) {
 				t.Fatalf("maintenance = %v, want both I/O causes", err)
 			}
+			assertNoLiveReservations(t, sink)
 			assertContents(t, segment, rawArchive, raw)
 			assertContents(t, segment, gzipArchive, published)
 			assertContents(t, segment, gzipStage, published)

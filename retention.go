@@ -18,9 +18,11 @@ func (s *Sink) Maintain() error {
 	}
 	defer s.release(true)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.operationError("maintain"); err != nil {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if err := s.operationErrorLocked("maintain"); err != nil {
 		return err
 	}
 	if err := s.maintainLocked(time.Now(), os.Remove); err != nil {
@@ -35,6 +37,7 @@ func (s *Sink) maintainLocked(now time.Time, remove func(string) error) error {
 	return s.maintainArchives(now, ops)
 }
 
+// maintainArchives requires activeMu followed by storeMu for the complete pass.
 func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 	active, err := checkOpenedFile(s.path, s.file, nil)
 	if err != nil {
@@ -44,6 +47,7 @@ func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 	if err != nil || scan.root == nil {
 		return err
 	}
+	s.archiveRoot, s.markerID, s.lastSequence = scan.root, scan.marker, scan.last
 
 	root := archiveDir(s.path)
 	rootInfo, marker := scan.root, scan.marker
@@ -102,8 +106,11 @@ func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 }
 
 func (s *Sink) scanForMaintenance(active fs.FileInfo) (archiveScan, error) {
-	scan, err := scanArchives(s.path, active, true)
+	scan, err := scanArchivesWithReservations(s.path, active, true, s.reservations)
 	if err != nil {
+		return scan, err
+	}
+	if err := s.validateStoreSnapshotLocked(scan, false); err != nil {
 		return scan, err
 	}
 	if scan.alias.info != nil {

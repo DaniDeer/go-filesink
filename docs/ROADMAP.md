@@ -1,6 +1,6 @@
 # Roadmap
 
-Each phase requires owner authorization; C1 is currently authorized. Use the
+Each phase requires owner authorization; C2 is currently in implementation. Use the
 [acceptance matrix](ACCEPTANCE.md) as the test backlog. Record exact revisions,
 commands, outcomes, skips and remaining limitations at every gate. Alternative
 A remains the production implementation until C1–C6 and final owner review are
@@ -19,8 +19,8 @@ complete.
 | GFS-09 | Resource, security and performance characterization. | Descriptor and worker accounting, allocation/latency/throughput measurements, coverage report and pinned vulnerability checks. |
 | GFS-10 | Standalone release readiness. | Native reports for four targets, documented supported filesystem conditions, final dependency scan and separate owner sign-off before publication. |
 | C0 | Freeze and document Alternative C; align with licensed main and acceptance matrix. Documentation only. | Verify remote revision, PR #9, MIT text and source/tooling equivalence; owner reviews architecture and diagrams; applicable documentation checks pass. No C code. |
-| C1 | Add lifecycle admission and Close barrier while retaining full operation serialization. Preserve the zero-value closed `Sink`. | Race-tested admitted/queued operation barriers, close broadcast/cache behavior, and proof that rejected queued `Maintain` performs no filesystem I/O. Locally implemented on `gfs-c1-lifecycle-admission`; hosted native checks and owner acceptance remain. C1 has no reservation subsystem. |
-| C2 | Add archive/store synchronization, ownership, identity coordination, reservations and failure publication while retaining full operation serialization. | Prove only `active -> store` nesting, no reverse acquisition, correct identity publication/mismatch handling, reservation lifecycle, and existing recovery/no-replace contracts. Requires separate authorization. |
+| C1 | Add lifecycle admission and Close barrier while retaining full operation serialization. Preserve the zero-value closed `Sink`. | Race-tested admission and shutdown barriers; rejected queued `Maintain` performs no filesystem I/O. Merged and accepted on main after all five hosted checks passed. C1 retains one serialization lock and has no reservation subsystem. |
+| C2 | Add archive/store synchronization, ownership, identity coordination, reservations and failure publication while retaining full operation serialization. | Prove only `active -> store` nesting, no reverse acquisition, correct identity publication/mismatch handling, reservation lifecycle and classification, exact handle cleanup, and existing recovery/no-replace contracts. Current branch: `gfs-c2-archive-ownership`; local acceptance and hosted native validation are required before owner review. No C4 streaming progress is introduced. |
 | C3 | Add finite maintenance work sets, final-inventory retention, approved eligibility rules and `ErrRetentionUnsatisfied`, still retaining full operation serialization. | Deterministic policy tests cover gzip modes, clock changes, later raw archives, ineligible oldest entries, exact assessment point and native error preservation. No concurrent overlap is activated. Requires separate authorization. |
 | C4 | Activate concurrent maintenance by moving long compression and raw/gzip recovery-comparison streaming outside operation locks. | Channel barriers prove progress during blocked streams; reservations protect live artifacts; exact bytes, identity, terminal states and retention contracts remain correct. Requires separate authorization. |
 | C5 | Complete correctness, security, ownership, recovery, interruption, race and native-platform acceptance. | Full race/fault suite, bounded isolated ENOSPC, every process-interruption boundary twice, and Linux AMD64/ARM64, Windows AMD64, macOS ARM64 pass. C remains unaccepted for production until C6 and final owner review. Requires separate authorization. |
@@ -30,6 +30,6 @@ complete.
 
 ## Recommended next task
 
-C1 has been implemented locally on its dedicated branch. Complete hosted native
-validation and owner acceptance before beginning C2. GFS-E04 must be completed
+C2 is the current implementation milestone. After local gates and hosted native
+checks pass, stop at owner review before beginning C3. GFS-E04 must be completed
 and reviewed before GFS-11. Release publication remains separately approved.
