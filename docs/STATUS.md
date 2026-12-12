@@ -2,22 +2,12 @@
 
 ## Verified main and licensing
 
-- Remote `main` is `70237cff28a47c53b39fc86feac7ca153538c5ec`, tree
-  `6ac84ec19bd217933f0713f39d33c963d2664962`.
-- PR #9 merged approved head
-  `b61858c4a53f71b6695efd4dc1e1da8cd140c1d8` at that main revision. The
-  merge tree matches the approved head tree. The complete owner-selected MIT
-  text and copyright notice are present in [LICENSE](../LICENSE).
-- All five PR checks passed. Merged-main CI run
-  [48987748507](https://github.com/DaniDeer/go-filesink/actions/runs/48987748507)
-  completed successfully with the canonical quality gate, Go 1.26.2
-  compatibility, and native Linux ARM64, Windows AMD64, and macOS ARM64 jobs.
-- Compared with the GFS-10 accepted source baseline at
-  `6535cdb82f6d5de54c7be273f431e49f364e15b4`, the intervening changes are
-  documentation plus `LICENSE`; Go source, tests, module dependency files,
-  Nix/toolchain configuration, scripts and CI configuration are unchanged.
-- License selection is resolved. Release publication and GFS-11 remain
-  separate owner approvals; this C0 change does not authorize either.
+- C1 starts from accepted C0 main commit
+  `1fe302517435dd7bd8677ca7cab41ead6e46f4b8`, tree
+  `2e55807ccacc52910f7e83a417d45f2f5a34b2bd`, with `flake.lock` SHA-256
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- PR #10 merged this baseline after owner review. The MIT license and separate
+  release-approval boundary remain unchanged.
 
 ## Historical GFS-09/GFS-10 evidence
 
@@ -43,8 +33,63 @@ measurements were rerun as C0 tests.
   checks are run for this candidate. No production tests, native tests, or
   concurrency acceptance tests are claimed for C0. Mermaid rendering is
   reported separately if no renderer is available.
-- C1 has not started. GFS-E04 and GFS-11 have not started. No private E01–E03
+- At the time of C0, C1 had not started. GFS-E04 and GFS-11 have not started. No private E01–E03
   comparative or raw research is included in public documentation.
+
+## C1 lifecycle admission
+
+- Dedicated branch: `gfs-c1-lifecycle-admission`, based on the verified C0
+  main tree above. C1 adds lifecycle admission, in-flight accounting,
+  single-flight `Maintain`, queued-maintenance rejection, and a `Close` drain
+  barrier. All filesystem operations still serialize under the existing
+  operation mutex. No C2 store locks/reservations or public API changes were
+  introduced.
+- Regression-first evidence: `TestCloseStopsAdmissionAndDrainsAdmittedWrite`
+  failed before the behavior change at the expected missing lifecycle-state
+  barrier, then the complete test suite passed after implementation.
+- Canonical runtime: Nix 2.34.0, Go 1.26.12, Linux AMD64, `GOTOOLCHAIN=local`.
+  The focused `go test -race -count=3 ./...` passed. The canonical command
+  `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`
+  passed all six gates: infrastructure, formatting, static analysis, tests,
+  vulnerability verification, and documentation. Final coverage is 90.4%.
+  The Linux run recorded no test skips; Windows/macOS/ARM64 native tests were
+  not run in this Linux container and remain hosted acceptance work.
+  Extended lint reported zero issues after two narrowly scoped gosec
+  annotations for paths rooted in `t.TempDir`; native and Windows vulnerability
+  checks reported no findings; Markdown lint and local-link validation passed.
+- PR #11 was opened from this branch. Its initial hosted run is
+  [49002595484](https://github.com/DaniDeer/go-filesink/actions/runs/49002595484);
+  at this status update the canonical gate and Go 1.26.2 check are queued, and
+  Linux ARM64, Windows AMD64 and macOS ARM64 jobs are running. Hosted acceptance
+  and owner review remain pending. Fresh container provisioning is still
+  unresolved; local verification used the previously qualified mounted Nix
+  runtime.
+
+## C1 focused review corrections
+
+- Independent review of head `91abdd579601aa59167230e91b9b067d8bed120d`
+  found that Linux ARM64 job `150723080918` failed because a `TryLock` failure
+  was treated as proof that the lifecycle gate remained held, and macOS ARM64
+  job `150723080973` failed because `t.TempDir` returned a path through
+  `/var`, which the existing symlink-component validation correctly rejects.
+- Corrections remove the scheduling-dependent lifecycle `TryLock` assertions,
+  use the existing `testDir` helper to resolve test-owned temporary paths, and
+  provide cleanup for blocked test fixtures. The existing operation-mutex
+  assertion remains barrier-controlled around a blocked write.
+- The C1 condition-variable loop no longer broadcasts when waiters arrive or
+  wake. Notifications follow maintenance-slot release, transition to closing,
+  and completion of admitted work. The test-only
+  `maintainWaiters` field was removed. Close cleanup errors are collected under
+  operation serialization and published with the closed state under `lifeMu`.
+- New blocked-stat tests cover multiple Maintain callers progressing after the
+  slot is released and returning `fs.ErrClosed` after Close begins. Focused
+  lifecycle tests passed under race detection for 100 repetitions; the full
+  race-enabled regression passed for three repetitions. All six local canonical
+  gates passed on Linux AMD64 with Go 1.26.12 and Nix 2.34.0. Coverage is 90.3%;
+  Linux recorded no test skips, lint reported zero issues, and native and
+  Windows vulnerability scans reported no findings. The earlier hosted failures
+  remain part of the acceptance history; final-head hosted results are required
+  before C1 acceptance.
 
 ## Release status
 

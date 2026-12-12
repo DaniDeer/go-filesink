@@ -2,7 +2,7 @@
 
 ## 1. System overview
 
-Alternative C is the owner-approved target architecture. It is not implemented. The current GFS-10 sink is Alternative A: one mutex serializes `Write`, `Sync`, `Rotate`, `Maintain` and `Close` through completion. Under A, compression and recovery comparison can hold up writers for the entire maintenance pass. Until C1–C6 pass and the owner gives final acceptance, applications must rely on A.
+Alternative C is the owner-approved target architecture. C1 now implements lifecycle admission and the `Close` drain barrier while retaining Alternative A's one operation mutex. `Write`, `Sync`, `Rotate`, `Maintain` and active-handle cleanup therefore remain serialized through completion; compression and recovery comparison can still hold up writers for a maintenance pass. C2–C6 and final owner acceptance remain outstanding, so applications must rely on the fully serialized behavior.
 
 C keeps the existing public API and synchronous caller-owned `Maintain`. It changes only how a sink coordinates operations internally: lifecycle admission is separated from active-file operations and archive/store coordination, and long archive streaming runs outside the two operation locks when its identities have been reserved. It adds no worker, timer, queue, callback or production dependency.
 
@@ -79,6 +79,8 @@ An empty manual rotation is a no-op. No overwrite-capable rename or copy/truncat
 
 ## 4. Lifecycle, health and synchronization
 
+**C1 implementation:** lifecycle state, admitted-operation accounting, single-flight `Maintain`, queued-maintenance rejection, and the `Close` barrier described below are implemented. The lifecycle gate is separate from the existing operation mutex. C1 introduces no store lock, reservations or concurrent archive work; those remain later target milestones.
+
 Lifecycle/admission and active-file health are separate dimensions. A zero-value `Sink` is closed. `Open` returns a new acquired sink; it does not reopen an existing closed instance. A successfully opened instance moves from open to closing to closed. Health begins healthy and can become terminally failed. `Close` remains permitted after failure and does not restore health.
 
 ```mermaid
@@ -86,7 +88,7 @@ stateDiagram-v2
     [*] --> Closed: zero-value Sink
     [*] --> Open: Open succeeds; returns a new Sink
     Open --> Closing: Close closes admission
-    Closing --> Closed: admitted work and reservations drain; handle closed
+    Closing --> Closed: admitted operations drain; active handle closed
     note right of Closed: A closed instance is never reopened
 ```
 
@@ -103,7 +105,7 @@ Admission rules:
 - Ordinary operations are admitted only while lifecycle is open. Admission increments the in-flight count under the gate, then releases the gate before work begins.
 - At most one `Maintain` is admitted. Other callers wait at the gate and remain unadmitted. Each waiter rechecks lifecycle after waking.
 - The first `Close` closes admission and wakes queued `Maintain` callers. A queued, unadmitted operation returns `fs.ErrClosed` without filesystem calls. Already admitted work may finish.
-- `Close` waits for admitted operations, reservations and their owned handles to drain, closes the active handle once and caches the cleanup result. Concurrent and repeated `Close` calls return that result. `Close` need not wait for queued callers to finish returning after the broadcast.
+- `Close` waits for admitted operations to drain, closes the active handle once and caches the cleanup result. C1 has no reservation subsystem. Concurrent and repeated `Close` calls return that result. `Close` need not wait for queued callers to finish returning after the broadcast.
 - `Close` does not run maintenance or imply `Sync`. It has no cancellation or wall-clock completion bound.
 
 ```mermaid
@@ -118,12 +120,14 @@ sequenceDiagram
     C->>G: close admission and broadcast
     G-->>M2: fs.ErrClosed; no filesystem work
     W->>G: admission denied with fs.ErrClosed
-    M1-->>G: finish and release handles and reservations
+    M1-->>G: finish and release admission
     C->>G: admitted count reaches zero
     C-->>C: close active handle once; cache result
 ```
 
 ### Lock order and remaining contention
+
+C1 has no nested lifecycle/operation lock order: the gate is released before acquiring the operation mutex, and filesystem I/O occurs with only the operation mutex held. The `activeMu -> storeMu` order below is part of the future C2+ target and is not implemented in C1.
 
 The gate is never held while either operation lock is acquired. If locks are nested, the only order is `activeMu -> storeMu`; no path acquires `activeMu` while holding `storeMu`. The `Maintain` streaming phase holds neither lock.
 
@@ -352,4 +356,4 @@ Platform assumptions remain those in [ARCHITECTURE.md](ARCHITECTURE.md): trusted
 
 ## Acceptance evidence boundary
 
-The existing GFS-10 evidence validates Alternative A only. It does not validate C’s lifecycle gate, lock separation, live reservations, progress during blocked streams, final-inventory concurrency, `ErrRetentionUnsatisfied`, C resource ownership or C’s native behavior. C1–C6 acceptance remains future work. C5 and C6 plus final owner review are required before Alternative C can replace Alternative A in production.
+GFS-10 evidence validates Alternative A. C1 adds lifecycle admission while keeping the single operation mutex; its channel-barrier and error-path tests pass in the local canonical Linux run. Hosted native checks and owner review remain pending. C2–C6 are unimplemented: store lock separation, live reservations, progress during blocked streams, final-inventory concurrency, `ErrRetentionUnsatisfied`, C resource ownership and native behavior are not validated. C5 and C6 plus final owner review are required before Alternative C can replace Alternative A in production.

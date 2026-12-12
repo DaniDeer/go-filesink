@@ -1,6 +1,6 @@
 # Roadmap
 
-Each phase requires separate owner authorization. Use the
+Each phase requires owner authorization; C1 is currently authorized. Use the
 [acceptance matrix](ACCEPTANCE.md) as the test backlog. Record exact revisions,
 commands, outcomes, skips and remaining limitations at every gate. Alternative
 A remains the production implementation until C1–C6 and final owner review are
@@ -19,7 +19,7 @@ complete.
 | GFS-09 | Resource, security and performance characterization. | Descriptor and worker accounting, allocation/latency/throughput measurements, coverage report and pinned vulnerability checks. |
 | GFS-10 | Standalone release readiness. | Native reports for four targets, documented supported filesystem conditions, final dependency scan and separate owner sign-off before publication. |
 | C0 | Freeze and document Alternative C; align with licensed main and acceptance matrix. Documentation only. | Verify remote revision, PR #9, MIT text and source/tooling equivalence; owner reviews architecture and diagrams; applicable documentation checks pass. No C code. |
-| C1 | Add lifecycle admission and Close barrier while retaining full operation serialization. Preserve the zero-value closed `Sink`. | Race-tested admitted/queued operation barriers, close broadcast/cache behavior, reservation drain, and proof that rejected queued `Maintain` performs no filesystem I/O. Requires separate authorization and a working canonical environment. |
+| C1 | Add lifecycle admission and Close barrier while retaining full operation serialization. Preserve the zero-value closed `Sink`. | Race-tested admitted/queued operation barriers, close broadcast/cache behavior, and proof that rejected queued `Maintain` performs no filesystem I/O. Locally implemented on `gfs-c1-lifecycle-admission`; hosted native checks and owner acceptance remain. C1 has no reservation subsystem. |
 | C2 | Add archive/store synchronization, ownership, identity coordination, reservations and failure publication while retaining full operation serialization. | Prove only `active -> store` nesting, no reverse acquisition, correct identity publication/mismatch handling, reservation lifecycle, and existing recovery/no-replace contracts. Requires separate authorization. |
 | C3 | Add finite maintenance work sets, final-inventory retention, approved eligibility rules and `ErrRetentionUnsatisfied`, still retaining full operation serialization. | Deterministic policy tests cover gzip modes, clock changes, later raw archives, ineligible oldest entries, exact assessment point and native error preservation. No concurrent overlap is activated. Requires separate authorization. |
 | C4 | Activate concurrent maintenance by moving long compression and raw/gzip recovery-comparison streaming outside operation locks. | Channel barriers prove progress during blocked streams; reservations protect live artifacts; exact bytes, identity, terminal states and retention contracts remain correct. Requires separate authorization. |
@@ -30,7 +30,6 @@ complete.
 
 ## Recommended next task
 
-Complete C0 owner review and hosted documentation validation. Before C1, restore
-a qualified canonical Nix environment and obtain separate implementation
-authorization. GFS-E04 must be completed and reviewed before GFS-11. Release
-publication remains separately approved.
+C1 has been implemented locally on its dedicated branch. Complete hosted native
+validation and owner acceptance before beginning C2. GFS-E04 must be completed
+and reviewed before GFS-11. Release publication remains separately approved.
