@@ -4,14 +4,14 @@
 
 Use one synchronous sink per active path. Append directly to an owned file, rotate before accepting a write that would cross the configured size threshold, and keep retention and gzip in explicit maintenance. Use exclusive filesystem operations, a private versioned archive namespace, and conservative recovery that preserves ambiguous data. Production uses the Go standard library.
 
-The current implementation has completed C1 lifecycle admission and C2 ownership coordination. Every filesystem operation still serializes through `activeMu`; archive and store state has a second owner lock, `storeMu`, acquired only after `activeMu`. `Rotate` and `Maintain` retain both locks through their full transactions, including gzip streaming. C3–C6 remain unimplemented, and no concurrent archive streaming is active. See [CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md) for the implemented lock model, diagrams and remaining target.
+The current implementation has completed C1 lifecycle admission, C2 ownership coordination, and C3 finite maintenance work sets and final-inventory retention. Every filesystem operation still serializes through `activeMu`; archive and store state has a second owner lock, `storeMu`, acquired only after `activeMu`. `Rotate` and `Maintain` retain both locks through their full transactions, including gzip streaming. C4 concurrent archive streaming is unimplemented; C5/C6 acceptance and final owner review remain outstanding. Alternative A remains the production-accepted implementation until those gates close. See [CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md) for the implemented lock model and future target.
 
 D4's no-replace hard-link publication is qualified on the hosted native targets and remains limited to supported local filesystems. D6's entry and allocation limits are internal safeguards, not storage quotas.
 
 At runtime, `Write` appends accepted bytes to the owned active file. `Rotate`
 publishes a nonempty active file into its private archive namespace and creates
-the replacement. `Maintain` explicitly recovers recognized interrupted gzip
-states, optionally compresses raw archives, and applies retention. `Sync`
+the replacement. `Maintain` explicitly processes a finite recovery/compression
+work set, validates a separate final inventory, and applies retention. `Sync`
 reports the active-file synchronization request; `Close` releases the active
 handle. C1 admits operations through a lifecycle gate and drains admitted work
 before closing. C2 assigns active-file and archive/store state to separate
@@ -46,6 +46,9 @@ type Sink struct {
 // ErrFailed identifies a terminal loss of a provably writable active file.
 var ErrFailed error
 
+// ErrRetentionUnsatisfied identifies a nonterminal retention policy shortfall.
+var ErrRetentionUnsatisfied error
+
 func Open(config Config) (*Sink, error)
 func (s *Sink) Write(p []byte) (int, error)
 func (s *Sink) Rotate() error
@@ -70,6 +73,16 @@ Lifecycle (open, closing, closed) is distinct from active-file health (healthy o
 When locks are nested, the only permitted order is `activeMu` followed by `storeMu`; no code acquires `activeMu` while holding `storeMu`. The lifecycle gate is released before either operation lock is acquired. There is no separate operation mutex: `activeMu` is the C2 full-serialization mechanism. A mismatch in active, archive-root, marker, or reserved file identity stops the operation before an unsafe mutation. Terminal active health and its native cause have one source of truth under `storeMu`.
 
 Compression and interrupted gzip recovery register in-memory reservations under `storeMu` containing root, marker, segment, raw, stage, published identities and phase. Archive scans validate every reservation against an observed segment, including empty and missing states, and classify an exact match as live work, not abandoned recovery or a retention candidate. Reservations are removed only after transformation-owned handles close, on both success and failure. Releasing a reservation does not remove or adopt disk artifacts. Since C2 keeps `activeMu` and `storeMu` through streaming, this protocol does not enable concurrent progress; C4 owns that change.
+
+## C3 finite maintenance and retention
+
+At the start of each admitted `Maintain`, capture one clock value and one finite work set from the validated inventory. Each item stores the segment path and directory identity, the expected raw/stage/published file identities, and whether it requires recovery, compression, or both. Recovery of a captured stage-only segment may hand its still-verified raw identity to compression in the same pass. Reused names or sequence values do not qualify a replacement segment. Later inventory entries are never added to this transform set.
+
+After the work set succeeds, build a separately validated final inventory while holding `activeMu` then `storeMu`. It includes every verified completed archive, including completed raw archives that were not in the initial work set. Count one logical archive once: published gzip size when complete gzip exists, otherwise raw size. Exclude active, stage, marker, and filesystem allocation overhead. A gzip-enabled raw archive outside the transform set counts but is ineligible for deletion; gzip-disabled raw is canonical and ordinarily eligible.
+
+Plan age-expired deletions first, by ascending sequence using each segment's recorded timestamp independently of sequence. Then choose the newest sequence suffix that fits count and logical-byte limits. Stop at an older required ineligible archive; preserve it and newer history instead of bypassing it. Revalidate current active/root/marker and per-archive identities at mutation boundaries. Keep `storeMu` across final inventory, planning, deletions and post-deletion assessment. A pass can succeed with pending ineligible raw when all enabled limits are met. Otherwise return `ErrRetentionUnsatisfied` only when eligibility blocks required deletions; it is nonterminal and discoverable through `errors.Is`. Native I/O, ownership ambiguity, `ErrFailed` and cached `Close` cleanup errors remain separate.
+
+C3 keeps full filesystem-operation serialization. The work-set and final-inventory separation establish policy behavior but do not enable rotation or another scan during streaming. C4 owns that progress change. The quota applies at the final assessment point and is not a continuous size cap.
 
 - `Write` treats an empty slice as a successful no-op on an active sink. On an active, nonempty file, rotate before a nonempty write if the existing size plus the request would exceed `MaxBytes`, using overflow-safe arithmetic. An exact boundary fits. An oversized request stays whole in its own empty segment and causes the next nonempty write to rotate. An existing oversized file follows the same pre-write rule. Empty manual rotation is a no-op.
 - A failed pre-write rotation returns `(0, err)`, even if the rollover reached disk before the failure. Once append starts, return the actual accepted byte count and file write error. Convert an unexplained short write into `io.ErrShortWrite`. Account for the accepted prefix even on error and never automatically replay it. A caller that retries must consider only the remaining suffix. A successful write is contained within one segment and may be split into system calls internally. Other sink operations cannot interleave with it.

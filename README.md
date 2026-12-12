@@ -16,17 +16,18 @@ The lifecycle gate admits operations only while the sink is open, tracks
 in-flight calls, makes `Maintain` single-flight, and makes `Close` wait for
 admitted work before releasing the active handle. The zero-value sink remains
 closed, and a closed instance is never reopened. C2 separates active-file and
-archive/store ownership. The active lock still serializes every filesystem
-operation; `Rotate` and `Maintain` also hold the store lock in the documented
-`active -> store` order. A synchronous `Maintain` can therefore delay writes
-until recovery, compression, and retention finish.
+archive/store ownership. C3 adds a finite maintenance work set and a separately
+validated final-inventory retention transaction. The active lock still
+serializes every filesystem operation; `Rotate` and `Maintain` also hold the
+store lock in the documented `active -> store` order. A synchronous `Maintain`
+can therefore delay writes until recovery, compression, and retention finish.
 
 The store lock owns active-file identity and terminal health, archive-root and
 marker identities, sequence allocation, and live transformation reservations.
-Scans recognize matching live reservations. C2 retains full operation
-serialization and does not permit a concurrent scan during a transform. C3–C6
-remain unimplemented; C4 is the later milestone that may release operation
-locks during reserved streaming. See the
+Scans recognize matching live reservations. C2 and C3 retain full operation
+serialization and do not permit a concurrent scan during a transform. C4 is
+the later milestone that may release operation locks during reserved
+streaming. C5 and C6 acceptance remain open. See the
 [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md) for the
 implemented boundary and future acceptance requirements.
 
@@ -43,13 +44,19 @@ current segment can still proceed.
 
 Configure `Config.Retention` to limit archive count, age, or bytes. Enable
 `Config.Gzip` to compress raw archives. Call `Maintain` explicitly to recover
-interrupted compression, compress when enabled, and apply retention to
-completed archives. Rotation publishes raw archives. Zero disables each
-retention limit. Maintenance expires archives by age first, then removes
-the oldest sequences until the count and published-byte limits fit. Those
-limits apply after maintenance. Reserve space for the raw archive and the
-full staged gzip output during compression. A slow or full filesystem can
-delay maintenance and retain more data than the configured limits.
+interrupted compression, compress eligible raw archives from its initial
+identity work set, and apply retention to a separately validated final
+inventory. It does not chase later raw archives into the transform set. Raw
+archives outside that set still count toward enabled limits; with gzip enabled
+they are not eligible for deletion until successfully compressed. If required
+deletions are blocked by such an archive, `Maintain` returns an error matching
+`ErrRetentionUnsatisfied` without terminally failing the sink. Age eligibility
+uses each rotation timestamp independently of sequence and is processed first;
+count and logical-byte limits then keep the newest sequence suffix. Gzip-disabled
+raw archives are ordinarily eligible. Those limits apply after maintenance,
+not as a hard disk quota. Reserve space for the raw archive and the full staged
+gzip output during compression. A slow or full filesystem can delay maintenance
+and retain more data than the configured limits.
 
 Compression streams into an exclusive staging file and publishes a complete
 gzip member by a no-replace hard link. Recovery checks published bytes against
@@ -83,7 +90,7 @@ configured threshold, so a successful record stays in one segment. See the
 | `Write` | Reports bytes accepted by the file API. Consider only the unaccepted suffix for a retry. |
 | `Sync` | Requests synchronization of the active file and reports the result. Directory metadata and power-loss durability are outside this guarantee. |
 | `Rotate` | Syncs and publishes the nonempty active file as a raw archive, then creates the replacement. An empty active file stays in place. |
-| `Maintain` | Synchronously recovers interrupted compression, optionally compresses, then applies retention. It can block writes. An error stops the pass and preserves completed progress. |
+| `Maintain` | Synchronously processes the finite initial work set, validates final inventory, then applies retention and assesses limits after deletions. It can block writes. I/O and ownership errors retain their causes; `ErrRetentionUnsatisfied` is nonterminal. |
 | `Close` | Releases the active handle once. Repeated calls return the original cleanup result. Synchronization and maintenance are explicit operations. |
 
 `slog.Logger` methods discard handler errors. If delivery errors matter,
@@ -96,6 +103,12 @@ means the sink is terminally failed. Close it and investigate the cause
 before acquiring a replacement. A maintenance error on a live sink leaves
 the result of previously accepted writes intact. After close, operations
 other than repeated cleanup report `fs.ErrClosed`.
+
+`ErrRetentionUnsatisfied` indicates that a configured retention limit remains
+over its target because the required safe deletion is blocked by archive
+eligibility. It matches `errors.Is` and does not classify the sink as
+`ErrFailed`; the caller may continue using a healthy sink and retry maintenance
+after the blocking archive becomes eligible.
 
 Run `Maintain` after explicit rotation or on an application-owned schedule
 for automatic rotation. Choose the interval according to archive growth,

@@ -372,7 +372,7 @@ func TestRetentionUnlinkFailureKeepsInventory(t *testing.T) {
 		}
 		return fault
 	})
-	if !errors.Is(err, fault) || !slices.Equal(archiveInventory(t, root), inventory) {
+	if !errors.Is(err, fault) || errors.Is(err, ErrFailed) || errors.Is(err, ErrRetentionUnsatisfied) || !slices.Equal(archiveInventory(t, root), inventory) {
 		t.Fatalf("maintenance = %v, want failure without filesystem changes", err)
 	}
 	assertContents(t, first, rawArchive, "first")

@@ -2,9 +2,9 @@
 
 ## 1. System overview
 
-Alternative C is the owner-approved architecture under staged implementation. C1 lifecycle admission and C2 ownership domains, identity coordination, and live reservations are implemented. C2 preserves full operation serialization: `activeMu` is acquired by every filesystem operation, and `Rotate` and `Maintain` also hold `storeMu` through their complete transactions, including gzip streaming and recovery comparison. A synchronous maintenance pass can still delay writers. C3–C6 and final owner acceptance remain outstanding, so applications must rely on fully serialized behavior.
+Alternative C is the owner-approved architecture under staged implementation. C1 lifecycle admission, C2 ownership domains/identity coordination/live reservations, and C3 finite maintenance work sets/final-inventory retention are implemented. C3 preserves full operation serialization: `activeMu` is acquired by every filesystem operation, and `Rotate` and `Maintain` also hold `storeMu` through their complete transactions, including gzip streaming and recovery comparison. A synchronous maintenance pass can still delay writers. C4–C6 and final owner acceptance remain outstanding, so applications must rely on fully serialized behavior.
 
-C keeps the existing public API and synchronous caller-owned `Maintain`. C1 separated lifecycle admission. C2 added active-file and archive/store ownership and records live transformation reservations. C2 does not release either operation lock during streaming; C4 is the later milestone that may release locks after identities are reserved. No worker, timer, queue, callback or production dependency is introduced.
+C keeps the existing public API apart from the approved `ErrRetentionUnsatisfied` sentinel and synchronous caller-owned `Maintain`. C1 separated lifecycle admission. C2 added active-file and archive/store ownership and records live transformation reservations. C3 adds the finite transformation snapshot and retention transaction while keeping the C2 locks through all filesystem work. C4 is the later milestone that may release locks after identities are reserved. No worker, timer, queue, callback or production dependency is introduced.
 
 C is intended to reduce same-sink write contention during long compression and gzip recovery comparison. It does not promise a latency target, fairness, cancellation, a bound on filesystem calls or shutdown, a hard disk quota, cross-process coordination, hostile-directory protection or power-loss durability. See [ARCHITECTURE.md](ARCHITECTURE.md) for shared API and filesystem contracts.
 
@@ -139,7 +139,7 @@ C4 acceptance will measure progress during reserved streaming and residual conte
 
 `Maintain` remains explicit, synchronous to its caller, and single-flight per sink. C2 registers a live reservation for each compression or interrupted gzip recovery before the transformation begins. The reservation contains verified archive-root and marker identities, segment path and identity, expected raw/stage/published file identities, and current phase. Stage identity and publication phase are updated under `storeMu` as the operation proceeds.
 
-In C2 the reservation is not used to release `storeMu`: both operation locks remain held through streaming. The reservation records ownership and prepares a validated handoff for a later milestone. The finite initial transformation work set and final-inventory retention transaction are C3 requirements, not claimed as C2 behavior.
+In C2 the reservation is not used to release `storeMu`: both operation locks remain held through streaming. The reservation records ownership and prepares a validated handoff for a later milestone. C3 implements the finite initial transformation work set and final-inventory retention transaction; C2 alone did not include them.
 
 Scans under `storeMu` validate that every in-memory reservation matches an observed recognized segment, then classify an entry as one of:
 
@@ -255,7 +255,7 @@ Subprocess interruption tests establish recovery with the operating system still
 
 ## 7. Retention and storage accounting
 
-The following finite-work-set and final-inventory rules are the approved **C3 target**. C2 retains the existing serialized Alternative A retention behavior; it does not add `ErrRetentionUnsatisfied` or change retention eligibility. The current lock model prevents rotations from interleaving with maintenance.
+The following finite-work-set and final-inventory rules are the implemented **C3 contract**. The C2 lock model remains in force and prevents rotations from interleaving with maintenance.
 
 - Count each verified archive once. For `MaxTotalBytes`, charge one logical payload: published gzip size if valid gzip exists, otherwise raw size. Exclude active, stage, metadata and allocated-block overhead.
 - Capture one clock value for the pass. `MaxAge` eligibility is computed from each recorded rotation timestamp, independently of sequence order. Clock changes can make timestamps nonmonotonic with sequence.
@@ -270,32 +270,28 @@ The owner-approved consistency point is inside the final store transaction. Hold
 
 This transaction may scan up to the entry cap and perform slow filesystem calls. It can delay rotation and can delay a `Write` or `Sync` at their `storeMu` health check while they hold `activeMu`. Once assessment releases `storeMu`, a later rotation may linearize after the assessment and create temporary overshoot before `Maintain` returns. Do not retry indefinitely to chase later rotations. This is not a continuous quota guarantee.
 
-The following transaction diagram is the **C3 target**:
+The following transaction diagram is the **implemented C3 pipeline**. C3 keeps both operation locks throughout; there is no concurrent Rotate participant:
 
 ```mermaid
 sequenceDiagram
     participant M as Maintain
     participant S as Store domain
-    participant R as Concurrent Rotate
-    M->>S: capture finite transform work set W0
-    S-->>M: release store lock
-    Note over M: Transform W0; R may publish new raw during streaming
-    R->>S: hold lock across replacement transaction; publish new raw
-    S-->>R: publish active identity; release lock
-    M->>S: acquire final retention transaction
+    M->>S: validate current active, root, marker and initial inventory
+    S->>S: capture finite identity work set W0
+    Note over M,S: Hold activeMu and storeMu throughout recovery and compression of W0
+    M->>S: complete each captured transformation; preserve completed progress on failure
     S->>S: validate final inventory; plan age then oldest-prefix deletions
     S->>S: verify identities and delete eligible entries
     S->>S: assess policy after completed deletions
     alt enabled limits satisfied
-        S-->>M: success at this assessment point; release store lock
+        S-->>M: success at this assessment point
     else required deletion blocked by an ineligible entry
         S-->>M: ErrRetentionUnsatisfied; preserve blocked and newer entries
     end
-    R->>S: later rotation may proceed after assessment
-    Note over M,S: Later rotation may cause temporary overshoot before method return
+    M-->>M: release storeMu then activeMu
 ```
 
-An ambiguous inventory or native I/O error is returned as such, not relabeled as policy-only. `ErrRetentionUnsatisfied` is the only approved additive public sentinel for the later implementation stage, is nonterminal, and must be discoverable with `errors.Is`. No such symbol is added in C0.
+An ambiguous inventory or native I/O error is returned as such, not relabeled as policy-only. `ErrRetentionUnsatisfied` is the single approved additive public sentinel, now implemented, nonterminal, and discoverable with `errors.Is`.
 
 ### Logical and physical storage
 
@@ -342,7 +338,7 @@ The following owner decisions AD-01 through AD-08 remain unchanged. This table r
 | AD-02 — Retention | Finite identity work set, final inventory includes completed later rotations, gzip-enabled post-snapshot raw is ineligible for deletion before compression, deterministic age-first/oldest-first policy, never skip an older required ineligible entry. |
 | AD-03 — Successful `Maintain` | Initial work set completes without blocking errors and enabled limits are met at the final assessment transaction. Later rotation can cause temporary overshoot. |
 | AD-04 — Gzip disabled | Raw is canonical and normally eligible for retention; recognized interrupted gzip states still recover conservatively. |
-| AD-05 — Errors | Exactly one future additive sentinel, `ErrRetentionUnsatisfied`, nonterminal and `errors.Is`-discoverable. Preserve native causes, `ErrFailed`, and independent cached `Close` result. Do not add it in C0. |
+| AD-05 — Errors | Exactly one additive sentinel, `ErrRetentionUnsatisfied`, nonterminal and `errors.Is`-discoverable; implemented in C3. Preserve native causes, `ErrFailed`, and independent cached `Close` result. |
 | AD-06 — Capacity | Keep entry and allocation limits, oversized-write behavior, streaming and conservative identity checks. No emergency deletion, volume quota, free-space reservation, global coordinator or new storage-aware rejection. |
 | AD-07 — Observability | No public stats/inventory API in C. Defer that decision to GFS-E04; retain native errors and existing operation results. No telemetry dependency. |
 | AD-08 — Concurrency acceptance | Deterministic channel-barrier tests for progress, admission, terminal failure, reservation release and shutdown; preserve existing byte/recovery/native/no-replace/process-interruption contracts; require native four-platform and bounded isolated ENOSPC evidence. No fairness, syscall, cancellation, shutdown-time or power-loss promise. |
