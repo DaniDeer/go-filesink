@@ -124,7 +124,7 @@ func TestGzipWorkSetDoesNotAdoptReusedSegmentPath(t *testing.T) {
 	sink.gzip = true
 	stamp := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	segment := retentionSegment(t, root, 1, stamp, map[string]string{rawArchive: "original raw"})
-	initial, err := sink.scanForMaintenance()
+	initial, err := scanMaintenanceFixture(sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestMaintainRecoversThenCompressesSameInitialSegment(t *testing.T) {
 	segment := retentionSegment(t, root, 1, time.Now(), map[string]string{
 		rawArchive: payload, gzipStage: "interrupted stage",
 	})
-	initial, err := sink.scanForMaintenance()
+	initial, err := scanMaintenanceFixture(sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestMaintainUsesSeparateFinalInventoryForLaterRawArchives(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(later, gzipArchive)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("later raw was added to transform work set: %v", err)
 	}
-	final, err := sink.scanForMaintenance()
+	final, err := scanMaintenanceFixture(sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,4 +333,10 @@ func plannedSequences(plan retentionPlan) []uint64 {
 
 func stringsRepeat(value string, count int) string {
 	return strings.Repeat(value, count)
+}
+
+func scanMaintenanceFixture(sink *Sink) (archiveScan, error) {
+	sink.storeMu.Lock()
+	defer sink.storeMu.Unlock()
+	return sink.scanForMaintenanceLocked()
 }

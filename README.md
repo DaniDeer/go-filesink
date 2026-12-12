@@ -17,19 +17,24 @@ in-flight calls, makes `Maintain` single-flight, and makes `Close` wait for
 admitted work before releasing the active handle. The zero-value sink remains
 closed, and a closed instance is never reopened. C2 separates active-file and
 archive/store ownership. C3 adds a finite maintenance work set and a separately
-validated final-inventory retention transaction. The active lock still
-serializes every filesystem operation; `Rotate` and `Maintain` also hold the
-store lock in the documented `active -> store` order. A synchronous `Maintain`
-can therefore delay writes until recovery, compression, and retention finish.
+validated final-inventory retention transaction. In C4, `Write`, `Sync` and
+the complete `Rotate` transaction serialize through the active lock; they
+acquire the store lock second when needed. `Maintain` remains synchronous and
+single-flight, but releases both operation locks during long archive streaming
+after reserving and opening verified files under the store lock. It reacquires
+the store lock to validate and publish or recover.
 
 The store lock owns active-file identity and terminal health, archive-root and
 marker identities, sequence allocation, and live transformation reservations.
-Scans recognize matching live reservations. C2 and C3 retain full operation
-serialization and do not permit a concurrent scan during a transform. C4 is
-the later milestone that may release operation locks during reserved
-streaming. C5 and C6 acceptance remain open. See the
+Scans recognize matching live reservations, including a streaming stage whose
+size and modification time may change while its file identity remains stable.
+Rotations during streaming are included in final retention accounting but do
+not extend the pass's finite transformation set. Setup, inventory scans,
+publication, cleanup and final retention still contend on operation locks;
+C4 does not promise lock-free operation or bounded latency. C5 native/resource
+acceptance and C6 performance characterization remain open. See the
 [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md) for the
-implemented boundary and future acceptance requirements.
+implemented boundaries and remaining acceptance requirements.
 
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
 call `Rotate` explicitly. A write larger than the threshold can occupy an
@@ -90,7 +95,7 @@ configured threshold, so a successful record stays in one segment. See the
 | `Write` | Reports bytes accepted by the file API. Consider only the unaccepted suffix for a retry. |
 | `Sync` | Requests synchronization of the active file and reports the result. Directory metadata and power-loss durability are outside this guarantee. |
 | `Rotate` | Syncs and publishes the nonempty active file as a raw archive, then creates the replacement. An empty active file stays in place. |
-| `Maintain` | Synchronously processes the finite initial work set, validates final inventory, then applies retention and assesses limits after deletions. It can block writes. I/O and ownership errors retain their causes; `ErrRetentionUnsatisfied` is nonterminal. |
+| `Maintain` | Synchronously processes the finite initial work set, validates final inventory, then applies retention and assesses limits after deletions. Long compression and recovery comparison permit concurrent writes, syncs and rotations; setup, identity scans, publication and final retention still contend on operation locks. I/O and ownership errors retain their causes; `ErrRetentionUnsatisfied` is nonterminal. |
 | `Close` | Releases the active handle once. Repeated calls return the original cleanup result. Synchronization and maintenance are explicit operations. |
 
 `slog.Logger` methods discard handler errors. If delivery errors matter,

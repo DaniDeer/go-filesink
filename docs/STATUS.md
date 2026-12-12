@@ -217,11 +217,12 @@ repository, but separate owner approval is required for release publication.
 
 ## C3 finite maintenance and retention
 
-- Branch: `gfs-c3-finite-maintenance`, based on verified merged main
-  `a3def0aefa8e646b53ea69c162fee2ec53700341`. Local implementation acceptance
-  is complete. [PR #13](https://github.com/DaniDeer/go-filesink/pull/13) is
-  open against `main`; hosted results are required before owner acceptance, and
-  native platform acceptance remains pending.
+- C3 was developed on `gfs-c3-finite-maintenance`, based on the then-current
+  merged main `a3def0aefa8e646b53ea69c162fee2ec53700341`. PR #13 was accepted
+  at head `69b69307690f65ab73f15b99661f44290ce509ed`, tree
+  `ba0a818814c5106aa296293413cf0b428180fdbc`, and merged at
+  `c0e5121baeb6df3a8e174266b259cff582645777`. All five PR checks and the five
+  merged-main checks in workflow `49027575153` passed.
 - C3 captures one pass clock and a finite work set of verified segment and
   archive identities. Recovery can hand the same identity to compression;
   later inventory entries are never adopted into the transform set. A separate
@@ -232,10 +233,10 @@ repository, but separate owner approval is required for release publication.
   the initial set count but are not deletion-eligible; gzip-disabled raw
   archives are ordinarily eligible. `ErrRetentionUnsatisfied` is nonterminal
   and distinct from native, ambiguous-layout and terminal active errors.
-- C3 continues to hold `activeMu` and `storeMu` throughout recovery,
-  compression and the final-inventory/deletion transaction. C4 streaming
-  concurrency is not implemented. C5/C6 native and characterization acceptance
-  and final owner review remain outstanding.
+- At its accepted milestone, C3 retained full serialization through recovery
+  and compression and held both locks for final retention. C4 below changes
+  only the streaming boundary; C5/C6 acceptance and final owner review remain
+  outstanding.
 - Canonical runtime: mounted rootless/non-privileged Nix container
   `filesink-gfs02-nix`; Linux AMD64, Nix 2.34.0, Go 1.26.12,
   `GOTOOLCHAIN=local`. `flake.lock` SHA-256 remained
@@ -250,7 +251,51 @@ repository, but separate owner approval is required for release publication.
   release target. Extended lint reported zero issues; native and Windows
   vulnerability scans found no vulnerabilities; 14 Markdown files had zero
   lint errors; local links had 88 OK, zero errors and 13 excluded.
-- Local execution covers Linux AMD64 only. Native Windows AMD64, Linux ARM64
-  and macOS ARM64 validation is pending hosted PR checks. The hosted check
-  statuses on the current PR head must be verified before owner review. No C4,
-  C5, C6, GFS-E04 or GFS-11 work is authorized here.
+- At the C3 stop point, local execution covered Linux AMD64 only; the then-open
+  PR required hosted native checks before owner review. C4 was not authorized
+  until the owner later accepted and merged C3; C5, C6, GFS-E04 and GFS-11
+  remain separate milestones.
+
+## C4 concurrent maintenance — current implementation
+
+- C3 PR #13 was merged at `c0e5121baeb6df3a8e174266b259cff582645777`; its tree
+  is the accepted `ba0a818814c5106aa296293413cf0b428180fdbc`. Merged-main
+  workflow `49027575153` passed all five checks. C4 branch
+  `gfs-c4-concurrent-maintenance` is based on that verified main revision.
+  Local implementation commit is `5ed34f9822b851e3077efa11400201a2f11d5506`,
+  tree `8935095046d0cb33e211ddc26d9ce3827d1e19d1`.
+- C4 changes maintenance to use store-only identity, setup and commit phases.
+  Long compression and published-gzip comparison run without `activeMu` or
+  `storeMu` after registering a live reservation and opening verified handles.
+  Rotation remains a complete `activeMu -> storeMu` transaction. Newly
+  rotated raw archives do not extend the finite transform set but enter the
+  final retention inventory. Final inventory, planning, deletion and policy
+  assessment remain one continuous `storeMu` transaction.
+- Deterministic barrier tests cover Write, Sync and Rotate progress during
+  blocked compression and recovery comparison; multiple rotations during a
+  finite pass; final-inventory eligibility; terminal rotation failure and
+  independent errors during streaming; ambiguous stage replacement evidence;
+  reservation/handle cleanup; and Close draining with queued Maintain
+  rejection. The focused C4 selection passed under race detection with 100
+  repetitions using `go test -race -count=100 -run
+  "TestWriteCompletesWhileCompressionStreamIsBlocked|TestActiveOperationsProgressDuringCompressionAndRecovery|TestFiniteMaintenanceAllowsMultipleRotationsAndRetentionBarrier|TestGzipDisabledLaterRawIsRetentionEligibleDuringRecovery|TestTerminalRotationFailureDuringStreamPreservesEvidenceAndCauses|TestCompressionPreservesAmbiguousStageReplacement|TestRecoverySetupFailureClosesRawAndReleasesReservation|TestRecoveryPreservesReplacementBeforeCommit|TestCloseDrainsStreamingMaintenanceAndRejectsQueuedMaintain"
+  ./...`. The complete race suite passed with
+  `go test -race -count=3 ./...`; Linux reported no test skips.
+- The canonical command
+  `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh` passed all six gates on the actual mounted checkout
+  using Nix 2.34.0 and Go 1.26.12 (`GOTOOLCHAIN=local`). The container run used
+  a temporary Git safe-directory configuration for `/repo` and forwarded the
+  current session proxy settings; TLS verification stayed enabled. Coverage
+  was 90.1%, meeting the target. Infrastructure, formatting, code, tests,
+  security and documentation gates passed. Extended lint found 0 issues;
+  native and Windows vulnerability scans found no vulnerabilities; 14
+  Markdown files had 0 lint errors and local links had 89 OK, 0 errors and 13
+  excluded. `flake.lock` SHA-256 remained
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- C4 retains contention during scans, setup, publication, cleanup and final
+  retention. It makes no fairness, cancellation, bounded-latency, bounded
+  shutdown, continuous-quota or power-loss claim. C5 native/resource
+  acceptance and C6 characterization remain outstanding. Local execution is
+  Linux AMD64 only; Windows AMD64, Linux ARM64 and macOS ARM64 require hosted
+  validation. Hosted C4 checks are pending.

@@ -37,17 +37,16 @@ func (s *Sink) Maintain() error {
 }
 
 func (s *Sink) maintainAdmitted() error {
+	return s.maintainAdmittedWithOps(time.Now(), filesystemCompression())
+}
+
+func (s *Sink) maintainAdmittedWithOps(now time.Time, ops compressionOps) error {
 	defer s.release(true)
 
-	s.activeMu.Lock()
-	defer s.activeMu.Unlock()
-	s.storeMu.Lock()
-	defer s.storeMu.Unlock()
-	if err := s.operationErrorLocked("maintain"); err != nil {
-		return err
+	if ops.remove == nil {
+		ops.remove = os.Remove
 	}
-	// Capture the pass clock once before inventory and transformation work.
-	if err := s.maintainLocked(time.Now(), os.Remove); err != nil {
+	if err := s.maintainArchives(now, ops); err != nil {
 		return pathError("maintain", s.path, err)
 	}
 	return nil
@@ -59,17 +58,21 @@ func (s *Sink) maintainLocked(now time.Time, remove func(string) error) error {
 	return s.maintainArchives(now, ops)
 }
 
-// maintainArchives requires activeMu followed by storeMu for the complete
-// pass. C3 retains C2's full filesystem-operation serialization.
+// maintainArchives uses storeMu for the initial snapshot and final retention
+// transaction. Long compression and published-gzip comparison hold neither
+// operation lock; lifecycle admission remains held by the caller.
 func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
+	s.storeMu.Lock()
 	if err := s.validatePublishedActiveLocked("maintain"); err != nil {
+		s.storeMu.Unlock()
 		return err
 	}
-	initial, err := s.scanForMaintenance()
+	initial, err := s.scanForMaintenanceLocked()
 	if err != nil {
+		s.storeMu.Unlock()
 		return err
 	}
-	s.lastSequence = initial.last
+	s.lastSequence = max(s.lastSequence, initial.last)
 	work := captureMaintenanceWorkSet(initial, s.gzip)
 
 	checkStore := func() error {
@@ -85,18 +88,25 @@ func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 		_, err := verifyIdentity(filepath.Join(archiveDir(s.path), archiveMarker), s.markerID)
 		return err
 	}
+	s.storeMu.Unlock()
+
 	if err := s.prepareArchives(initial, work, checkStore, ops); err != nil {
 		return err
 	}
 
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if err := s.validatePublishedActiveLocked("maintain"); err != nil {
+		return err
+	}
 	// This inventory is deliberately separate from the finite transformation
 	// snapshot. It accounts for every current completed archive without chasing
 	// later raw files into the transform work set.
-	final, err := s.scanForMaintenance()
+	final, err := s.scanForMaintenanceLocked()
 	if err != nil {
 		return err
 	}
-	s.lastSequence = final.last
+	s.lastSequence = max(s.lastSequence, final.last)
 	candidates, err := retentionCandidates(final, s.gzip)
 	if err != nil {
 		return err
@@ -128,7 +138,7 @@ func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 	// Assess only after the planned deletions. The final scan revalidates the
 	// current active/store identities and catches any layout transition before a
 	// policy result is reported.
-	after, err := s.scanForMaintenance()
+	after, err := s.scanForMaintenanceLocked()
 	if err != nil {
 		return err
 	}
@@ -145,7 +155,10 @@ func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 	return invalidArchive(archiveDir(s.path), "retention plan did not satisfy enabled limits")
 }
 
-func (s *Sink) scanForMaintenance() (archiveScan, error) {
+func (s *Sink) scanForMaintenanceLocked() (archiveScan, error) {
+	if err := s.validatePublishedActiveLocked("maintain"); err != nil {
+		return archiveScan{}, err
+	}
 	scan, err := scanArchivesWithReservations(s.path, s.activeID, true, s.reservations)
 	if err != nil {
 		return scan, err
