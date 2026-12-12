@@ -424,9 +424,13 @@ func TestRotationAllocationScanIncludesLiveReservations(t *testing.T) {
 }
 
 func TestReservationScansRejectMissingOrChangedEvidence(t *testing.T) {
-	for _, scenario := range []string{"missing root", "missing segment", "empty segment", "replaced segment", "replaced raw", "replaced published"} {
+	for _, scenario := range []string{"missing root", "missing segment", "empty segment", "missing stage", "replaced segment", "replaced raw", "replaced published"} {
 		t.Run(scenario, func(t *testing.T) {
 			files, phase := map[string]string{rawArchive: "original raw"}, reservationPreparing
+			if scenario == "missing stage" {
+				files[gzipStage] = "original stage"
+				phase = reservationStreaming
+			}
 			if scenario == "replaced published" {
 				files[gzipArchive] = "original gzip"
 				phase = reservationRecovering
@@ -448,6 +452,10 @@ func TestReservationScansRejectMissingOrChangedEvidence(t *testing.T) {
 				}
 			case "empty segment":
 				if err := os.Remove(filepath.Join(segment, rawArchive)); err != nil {
+					t.Fatal(err)
+				}
+			case "missing stage":
+				if err := os.Remove(filepath.Join(segment, gzipStage)); err != nil {
 					t.Fatal(err)
 				}
 			case "replaced segment":
@@ -487,6 +495,8 @@ func TestReservationScansRejectMissingOrChangedEvidence(t *testing.T) {
 			switch scenario {
 			case "replaced segment", "replaced raw":
 				assertContents(t, segment, rawArchive, "replacement")
+			case "missing stage":
+				assertContents(t, segment, rawArchive, "original raw")
 			case "replaced published":
 				assertContents(t, segment, rawArchive, "original raw")
 				assertContents(t, segment, gzipArchive, "replacement gzip")
