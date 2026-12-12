@@ -57,9 +57,12 @@ measurements were rerun as C0 tests.
   Extended lint reported zero issues after two narrowly scoped gosec
   annotations for paths rooted in `t.TempDir`; native and Windows vulnerability
   checks reported no findings; Markdown lint and local-link validation passed.
-- Hosted PR checks and native Windows/macOS/ARM64 acceptance have not yet run
-  for C1. Owner review remains pending. Fresh container provisioning is still
-  unresolved; this verification used the previously qualified mounted Nix
+- PR #11 was opened from this branch. Its initial hosted run is
+  [49002595484](https://github.com/DaniDeer/go-filesink/actions/runs/49002595484);
+  at this status update the canonical gate and Go 1.26.2 check are queued, and
+  Linux ARM64, Windows AMD64 and macOS ARM64 jobs are running. Hosted acceptance
+  and owner review remain pending. Fresh container provisioning is still
+  unresolved; local verification used the previously qualified mounted Nix
   runtime.
 
 ## Release status
