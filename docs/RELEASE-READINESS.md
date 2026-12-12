@@ -1,5 +1,29 @@
 # GFS-10 standalone release acceptance
 
+## C4/C5 current architecture qualification
+
+The platform tables below preserve GFS-10 / Alternative A history. C4 later
+merged Alternative C streaming concurrency in PR #14 at
+`5131e7215f85bbae7f7521157a64a224537e18b9`; the merged tree matches
+`a88f74b858bef8f7fc4e911a16a15c74ec4e67de`, and merged-main workflow
+`49035522937` passed all five checks. Therefore the historical statement that
+maintenance holds up writers for the entire duration describes the pre-C4
+baseline only. Under C4, writers can progress during long compression and
+recovery-comparison streams, while setup, scans, publication, cleanup and
+final retention still contend.
+
+C5 local Linux AMD64 validation passed all six canonical gates, the full race
+suite for three repetitions, and a 14-test deterministic focused selection
+for 100 race-enabled repetitions. Coverage is 90.2%. Actual native `ENOSPC`
+was observed for partial append and gzip-stage streaming on the container's
+private 64 MiB tmpfs; both recovered after freeing space. Directory-only
+rotation reservation succeeded at zero free data blocks, so actual rotation
+metadata exhaustion remains unqualified; injected allocation failure tests
+remain separate evidence. Final-head hosted native checks and owner acceptance
+are pending. Process-interruption tests do not establish power-loss
+durability. C6 resource/performance characterization and final owner review
+remain required before Alternative C production acceptance.
+
 ## Post-merge record — 2026-12-12
 
 GFS-10 PR #8 was merged from approved head

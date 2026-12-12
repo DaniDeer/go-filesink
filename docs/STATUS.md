@@ -1,5 +1,65 @@
 # Status — 2026-12-12
 
+## C5 correctness acceptance — local evidence
+
+- C4 was merged through PR #14. Accepted head
+  `5131e7215f85bbae7f7521157a64a224537e18b9` has tree
+  `a88f74b858bef8f7fc4e911a16a15c74ec4e67de`; main merge commit is
+  `b58f5cda2feaf03ffc1a486388d689d5d513e3fe` with the same tree. Merged-main
+  workflow `49035522937` passed Canonical Quality Gate, Go 1.26.2
+  Compatibility, Linux ARM64, Windows AMD64 and macOS ARM64.
+- C5 branch `gfs-c5-correctness-native` starts at that verified main commit.
+  Production Go source, dependencies, Nix tooling, devcontainer and CI are
+  unchanged. C5 adds focused test files and updates acceptance/documentation.
+- On the actual mounted `/repo` checkout, Nix 2.34.0 / Go 1.26.12
+  (`GOTOOLCHAIN=local`, Linux AMD64), 14 deterministic lifecycle, streaming,
+  terminal-failure and retention tests passed `go test -race -count=100`.
+  The concurrent-progress interruption, structured-logging and lifecycle
+  resource regressions passed race x3. The complete race suite passed x3.
+  The six canonical gates passed; coverage is 90.2%, with no skipped tests in
+  the canonical run, zero lint findings, no vulnerabilities reported in
+  native or Windows scan contexts, and 14 Markdown files linted with zero
+  errors. Local-link validation passed. `flake.lock` SHA-256 is unchanged at
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- A Linux-only opt-in bounded-storage regression used the rootless container's
+  private 64 MiB `/dev/shm` tmpfs. With only 512 KiB left, active append
+  returned native `ENOSPC` with a valid partial count and preserved exact
+  accepted-prefix bytes; space release allowed the suffix retry. With an 8
+  MiB deterministic incompressible archive and 512 KiB left, gzip-stage
+  streaming returned native `ENOSPC`, preserved the raw archive and retried
+  successfully after space release. The tmpfs began and ended with all 64 MiB
+  free, and test-owned directories were removed. The test is enabled in the
+  canonical run via `GO_FILESINK_C5_BOUNDED_TMPFS=/dev/shm`.
+- Actual rotation-reservation `ENOSPC` remains unqualified: with zero free
+  data blocks this tmpfs still accepted the segment-directory allocation,
+  because this rotation phase allocates namespace metadata without copying
+  active data. An attempt to exhaust tmpfs inodes was stopped when inspection
+  showed millions of available inodes; the test artifacts were removed and
+  all tmpfs capacity was restored. Existing injected
+  `TestRotateReservationFailureKeepsActive` covers pre-mutation failure and
+  active-byte preservation. This is a known C5 acceptance limitation, not a
+  claimed actual-storage pass.
+- `TestTerminalRotationFailureDuringSuccessfulCompression` verifies no
+  publication or cleanup after a successful stream when terminal failure is
+  published. The recovery-comparison cases verify exact comparison can finish
+  before terminal failure and that independent terminal and read errors stay
+  discoverable. `TestCompressionInterruptionAfterConcurrentActiveProgress`
+  interrupts after Write, Sync and Rotate progress during streaming; two
+  subsequent reopen/Maintain cycles verify active bytes, archive bytes,
+  inventory and completed archive identity. The result is process-interruption
+  evidence only; it does not claim power-loss durability.
+- The first quality-gate attempt found gosec issues only in test harness code;
+  path and conversion checks were narrowed, the child executable was pinned to
+  `os.Executable`, and deterministic non-compressible fixture bytes replaced
+  `math/rand`. The rerun passed the full code/security gates. No production
+  defect was demonstrated and no production implementation was changed.
+- Final-head hosted C5 checks are not yet run. The required Linux AMD64
+  canonical, Go 1.26.2, Linux ARM64, Windows AMD64 and macOS ARM64 checks must
+  pass on the submitted commit before C5 can receive a PASS verdict. Native
+  runtime behavior is only locally exercised on Linux AMD64. C6 and final
+  owner review remain separate requirements before Alternative C production
+  acceptance.
+
 ## Verified main and licensing
 
 - C0 main commit was
@@ -293,9 +353,11 @@ repository, but separate owner approval is required for release publication.
   Markdown files had 0 lint errors and local links had 89 OK, 0 errors and 13
   excluded. `flake.lock` SHA-256 remained
   `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-- C4 retains contention during scans, setup, publication, cleanup and final
+- At the C4 local checkpoint, hosted checks were pending. PR #14 subsequently
+  passed all five checks and merged to main; the new C5 record above reports
+  the merged-main workflow. C4 retains contention during scans, setup, publication, cleanup and final
   retention. It makes no fairness, cancellation, bounded-latency, bounded
   shutdown, continuous-quota or power-loss claim. C5 native/resource
   acceptance and C6 characterization remain outstanding. Local execution is
   Linux AMD64 only; Windows AMD64, Linux ARM64 and macOS ARM64 require hosted
-  validation. Hosted C4 checks are pending.
+  validation remains a C5 requirement.
