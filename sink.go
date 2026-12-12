@@ -10,22 +10,21 @@ import (
 // serializes filesystem operations through mu. Its zero value is closed. A Sink
 // must not be copied after first use.
 type Sink struct {
-	mu              sync.Mutex
-	lifeMu          sync.Mutex
-	lifeCond        *sync.Cond
-	lifecycle       lifecycleState
-	inFlight        int
-	maintaining     bool
-	maintainWaiters int
-	closeDone       chan struct{}
-	file            activeFile
-	path            string
-	size            int64
-	maxBytes        int64
-	retention       RetentionPolicy
-	gzip            bool
-	failure         error
-	closeErr        error
+	mu          sync.Mutex
+	lifeMu      sync.Mutex
+	lifeCond    *sync.Cond
+	lifecycle   lifecycleState
+	inFlight    int
+	maintaining bool
+	closeDone   chan struct{}
+	file        activeFile
+	path        string
+	size        int64
+	maxBytes    int64
+	retention   RetentionPolicy
+	gzip        bool
+	failure     error
+	closeErr    error
 }
 
 type lifecycleState uint8
@@ -67,11 +66,7 @@ func (s *Sink) admit(op string, singleMaintain bool) error {
 	s.lifeMu.Lock()
 	if singleMaintain {
 		for s.lifecycle == lifecycleOpen && s.maintaining {
-			s.maintainWaiters++
-			s.lifeCond.Broadcast()
 			s.lifeCond.Wait()
-			s.maintainWaiters--
-			s.lifeCond.Broadcast()
 		}
 	}
 	if s.lifecycle != lifecycleOpen {
@@ -82,7 +77,6 @@ func (s *Sink) admit(op string, singleMaintain bool) error {
 		s.maintaining = true
 	}
 	s.inFlight++
-	s.lifeCond.Broadcast()
 	s.lifeMu.Unlock()
 	return nil
 }
@@ -93,7 +87,9 @@ func (s *Sink) release(singleMaintain bool) {
 	if singleMaintain {
 		s.maintaining = false
 	}
-	s.lifeCond.Broadcast()
+	if singleMaintain || s.inFlight == 0 {
+		s.lifeCond.Broadcast()
+	}
 	s.lifeMu.Unlock()
 }
 
@@ -140,6 +136,10 @@ func (s *Sink) Sync() error {
 	}
 	defer s.release(false)
 
+	return s.syncAdmitted()
+}
+
+func (s *Sink) syncAdmitted() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -180,19 +180,20 @@ func (s *Sink) Close() error {
 	s.lifeMu.Unlock()
 
 	s.mu.Lock()
+	var cleanupErr error
 	if s.file != nil {
 		if err := s.file.Close(); err != nil {
-			s.closeErr = pathError("close", s.path, err)
+			cleanupErr = pathError("close", s.path, err)
 		}
 		s.file = nil
 	}
 	s.mu.Unlock()
 
 	s.lifeMu.Lock()
+	s.closeErr = cleanupErr
 	s.lifecycle = lifecycleClosed
 	close(s.closeDone)
-	s.lifeCond.Broadcast()
-	err := s.closeErr
+	err := cleanupErr
 	s.lifeMu.Unlock()
 	return err
 }

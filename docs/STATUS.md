@@ -65,6 +65,32 @@ measurements were rerun as C0 tests.
   unresolved; local verification used the previously qualified mounted Nix
   runtime.
 
+## C1 focused review corrections
+
+- Independent review of head `91abdd579601aa59167230e91b9b067d8bed120d`
+  found that Linux ARM64 job `150723080918` failed because a `TryLock` failure
+  was treated as proof that the lifecycle gate remained held, and macOS ARM64
+  job `150723080973` failed because `t.TempDir` returned a path through
+  `/var`, which the existing symlink-component validation correctly rejects.
+- Corrections remove the scheduling-dependent lifecycle `TryLock` assertions,
+  use the existing `testDir` helper to resolve test-owned temporary paths, and
+  provide cleanup for blocked test fixtures. The existing operation-mutex
+  assertion remains barrier-controlled around a blocked write.
+- The C1 condition-variable loop no longer broadcasts when waiters arrive or
+  wake. Notifications follow maintenance-slot release, transition to closing,
+  and completion of admitted work. The test-only
+  `maintainWaiters` field was removed. Close cleanup errors are collected under
+  operation serialization and published with the closed state under `lifeMu`.
+- New blocked-stat tests cover multiple Maintain callers progressing after the
+  slot is released and returning `fs.ErrClosed` after Close begins. Focused
+  lifecycle tests passed under race detection for 100 repetitions; the full
+  race-enabled regression passed for three repetitions. All six local canonical
+  gates passed on Linux AMD64 with Go 1.26.12 and Nix 2.34.0. Coverage is 90.3%;
+  Linux recorded no test skips, lint reported zero issues, and native and
+  Windows vulnerability scans reported no findings. The earlier hosted failures
+  remain part of the acceptance history; final-head hosted results are required
+  before C1 acceptance.
+
 ## Release status
 
 **NOT RELEASE READY for public distribution.** MIT terms are present in the

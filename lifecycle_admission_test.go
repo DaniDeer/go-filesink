@@ -15,6 +15,12 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 	fixture := newLifecycleFixture(t)
 	started := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWrite := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		releaseWrite()
+		_ = fixture.sink.Close()
+	})
 	var writes atomic.Int32
 	fixture.handle.write = func(p []byte) (int, error) {
 		writes.Add(1)
@@ -38,11 +44,6 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 		writeDone <- writeResult{n, err}
 	}()
 	awaitSignal(t, started)
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.inFlight == 1 })
-	if !fixture.sink.lifeMu.TryLock() {
-		t.Fatal("lifecycle gate remained locked during blocking file write")
-	}
-	fixture.sink.lifeMu.Unlock()
 
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- fixture.sink.Close() }()
@@ -72,7 +73,7 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 		t.Fatalf("close calls before admitted write released = %d, want 0", got)
 	}
 
-	close(release)
+	releaseWrite()
 	result := awaitValue(t, writeDone)
 	if result.n != len("admitted") || result.err != nil {
 		t.Fatalf("admitted write = (%d, %v)", result.n, result.err)
@@ -84,7 +85,7 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 	if got := fixture.closes.Load(); got != 1 {
 		t.Fatalf("handle close calls = %d, want 1", got)
 	}
-	if second := fixture.sink.Close(); !errors.Is(second, firstClose) {
+	if second := fixture.sink.Close(); !samePathErrorIdentity(second, firstClose) {
 		t.Fatalf("repeated Close = %v, first = %v", second, firstClose)
 	}
 	if got := readFixture(t, fixture.path); got != "admitted" {
@@ -94,6 +95,8 @@ func TestCloseStopsAdmissionAndDrainsAdmittedWrite(t *testing.T) {
 
 func TestCloseWaitsForAdmittedOperationQueuedOnOperationMutex(t *testing.T) {
 	fixture := newLifecycleFixture(t)
+	t.Cleanup(func() { _ = fixture.sink.Close() })
+	waits := observeLifecycleWaits(fixture.sink)
 	var orderMu sync.Mutex
 	var order []string
 	fixture.handle.sync = func() error {
@@ -119,22 +122,26 @@ func TestCloseWaitsForAdmittedOperationQueuedOnOperationMutex(t *testing.T) {
 		}
 	}()
 	syncDone := make(chan error, 1)
-	go func() { syncDone <- fixture.sink.Sync() }()
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.inFlight == 1 })
+	if err := fixture.sink.admit("sync", false); err != nil {
+		t.Fatalf("test operation admission = %v", err)
+	}
+	go func() {
+		defer fixture.sink.release(false)
+		syncDone <- fixture.sink.syncAdmitted()
+	}()
 
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- fixture.sink.Close() }()
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.lifecycle == lifecycleClosing })
+	awaitSignal(t, waits)
+	if state := lifecycleOf(fixture.sink); state != lifecycleClosing {
+		t.Fatalf("lifecycle after Close began waiting = %v, want closing", state)
+	}
 	if err := fixture.sink.Sync(); !errors.Is(err, fs.ErrClosed) {
 		t.Fatalf("Sync after close admission closed = %v, want fs.ErrClosed", err)
 	}
 	if fixture.syncs.Load() != 0 || fixture.closes.Load() != 0 {
 		t.Fatalf("file calls before releasing operation mutex: sync=%d close=%d", fixture.syncs.Load(), fixture.closes.Load())
 	}
-	if !fixture.sink.lifeMu.TryLock() {
-		t.Fatal("lifecycle gate held while Close waited for operation mutex")
-	}
-	fixture.sink.lifeMu.Unlock()
 
 	fixture.sink.mu.Unlock()
 	locked = false
@@ -152,60 +159,134 @@ func TestCloseWaitsForAdmittedOperationQueuedOnOperationMutex(t *testing.T) {
 	}
 }
 
-func TestMaintainIsSingleFlightAndCloseRejectsQueuedCallers(t *testing.T) {
+func TestMaintainCallersProgressWhenSingleFlightSlotBecomesAvailable(t *testing.T) {
 	fixture := newLifecycleFixture(t)
-	fixture.sink.mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			fixture.sink.mu.Unlock()
+	waits := observeLifecycleWaits(fixture.sink)
+	statStarted := make(chan struct{})
+	releaseStat := make(chan struct{})
+	var releaseOnce sync.Once
+	finishStat := func() { releaseOnce.Do(func() { close(releaseStat) }) }
+	t.Cleanup(func() {
+		finishStat()
+		_ = fixture.sink.Close()
+	})
+	var statCalls atomic.Int32
+	fixture.handle.stat = func() (fs.FileInfo, error) {
+		fixture.stats.Add(1)
+		if statCalls.Add(1) == 1 {
+			close(statStarted)
+			<-releaseStat
 		}
-	}()
+		return fixture.file.Stat()
+	}
 
 	type maintainResult struct {
 		name string
 		err  error
 	}
 	results := make(chan maintainResult, 3)
-	go func() { results <- maintainResult{"first", fixture.sink.Maintain()} }()
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.inFlight == 1 && s.maintaining })
-	go func() { results <- maintainResult{"second", fixture.sink.Maintain()} }()
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.maintainWaiters == 1 })
-	go func() { results <- maintainResult{"third", fixture.sink.Maintain()} }()
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.maintainWaiters == 2 })
+	started := make(chan string, 2)
+	launch := func(name string, signal chan<- string) {
+		go func() {
+			if signal != nil {
+				signal <- name
+			}
+			results <- maintainResult{name, fixture.sink.Maintain()}
+		}()
+	}
+	launch("first", nil)
+	awaitSignal(t, statStarted)
+	launch("second", started)
+	launch("third", started)
+	for range 2 {
+		_ = awaitValue(t, started)
+	}
+	for range 2 {
+		awaitSignal(t, waits)
+	}
+	finishStat()
+	seen := make(map[string]bool)
+	for range 3 {
+		result := awaitValue(t, results)
+		if result.err != nil {
+			t.Fatalf("Maintain %s = %v", result.name, result.err)
+		}
+		seen[result.name] = true
+	}
+	if len(seen) != 3 || statCalls.Load() != 3 {
+		t.Fatalf("completed Maintains = %v, active-file stats = %d; want three of each", seen, statCalls.Load())
+	}
+	if err := fixture.sink.Close(); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	if got := fixture.stats.Load(); got != 3 {
+		t.Fatalf("active-file stat calls = %d, want three", got)
+	}
+}
 
+func TestCloseRejectsMultipleMaintainCallersQueuedBehindBlockedMaintenance(t *testing.T) {
+	fixture := newLifecycleFixture(t)
+	waits := observeLifecycleWaits(fixture.sink)
+	statStarted := make(chan struct{})
+	releaseStat := make(chan struct{})
+	var releaseOnce sync.Once
+	finishStat := func() { releaseOnce.Do(func() { close(releaseStat) }) }
+	t.Cleanup(func() {
+		finishStat()
+		_ = fixture.sink.Close()
+	})
+	var statCalls atomic.Int32
+	fixture.handle.stat = func() (fs.FileInfo, error) {
+		fixture.stats.Add(1)
+		if statCalls.Add(1) == 1 {
+			close(statStarted)
+			<-releaseStat
+		}
+		return fixture.file.Stat()
+	}
+	type maintainResult struct {
+		name string
+		err  error
+	}
+	results := make(chan maintainResult, 3)
+	started := make(chan string, 2)
+	go func() { results <- maintainResult{"first", fixture.sink.Maintain()} }()
+	awaitSignal(t, statStarted)
+	for _, name := range []string{"second", "third"} {
+		go func(name string) {
+			started <- name
+			results <- maintainResult{name, fixture.sink.Maintain()}
+		}(name)
+	}
+	for range 2 {
+		_ = awaitValue(t, started)
+	}
+	for range 2 {
+		awaitSignal(t, waits)
+	}
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- fixture.sink.Close() }()
 	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.lifecycle == lifecycleClosing })
 	for range 2 {
 		result := awaitValue(t, results)
 		if result.name == "first" || !errors.Is(result.err, fs.ErrClosed) {
-			t.Fatalf("queued Maintain %s = %v", result.name, result.err)
+			t.Fatalf("queued Maintain %s = %v, want fs.ErrClosed", result.name, result.err)
 		}
 	}
-	if got := fixture.stats.Load(); got != 0 {
-		t.Fatalf("queued Maintain performed %d active-file stats before release", got)
+	if got := statCalls.Load(); got != 1 {
+		t.Fatalf("active-file stats while first Maintain blocked = %d, want one", got)
 	}
-	if !fixture.sink.lifeMu.TryLock() {
-		t.Fatal("lifecycle gate held while waiting Maintain callers were rejected")
-	}
-	fixture.sink.lifeMu.Unlock()
-
-	fixture.sink.mu.Unlock()
-	locked = false
-	result := awaitValue(t, results)
-	if result.name != "first" || result.err != nil {
-		t.Fatalf("admitted Maintain = (%s, %v)", result.name, result.err)
+	finishStat()
+	first := awaitValue(t, results)
+	if first.name != "first" || first.err != nil {
+		t.Fatalf("admitted Maintain = (%s, %v)", first.name, first.err)
 	}
 	if err := awaitValue(t, closeDone); err != nil {
 		t.Fatalf("Close = %v", err)
 	}
-	if got := fixture.stats.Load(); got != 1 {
-		t.Fatalf("active-file stat calls = %d, want one from admitted Maintain", got)
+	if got := statCalls.Load(); got != 1 {
+		t.Fatalf("active-file stats after close = %d, want one", got)
 	}
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool {
-		return s.lifecycle == lifecycleClosed && s.inFlight == 0 && !s.maintaining && s.maintainWaiters == 0
-	})
 }
 
 func TestAdmissionIsReleasedAfterOperationErrors(t *testing.T) {
@@ -231,14 +312,12 @@ func TestAdmissionIsReleasedAfterOperationErrors(t *testing.T) {
 	if n, err := fixture.sink.Write([]byte("fault")); n != 0 || !errors.Is(err, writeErr) {
 		t.Fatalf("failed Write = (%d, %v)", n, err)
 	}
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.inFlight == 0 })
 	if n, err := fixture.sink.Write([]byte("ok")); n != 2 || err != nil {
 		t.Fatalf("Write after error = (%d, %v)", n, err)
 	}
 	if err := fixture.sink.Maintain(); !errors.Is(err, statErr) {
 		t.Fatalf("failed Maintain = %v", err)
 	}
-	waitLifecycle(t, fixture.sink, func(s *Sink) bool { return s.inFlight == 0 && !s.maintaining })
 	if err := fixture.sink.Maintain(); err != nil {
 		t.Fatalf("Maintain after error = %v", err)
 	}
@@ -249,6 +328,7 @@ func TestAdmissionIsReleasedAfterOperationErrors(t *testing.T) {
 
 func TestCloseAfterTerminalFailureKeepsCleanupResultIndependent(t *testing.T) {
 	fixture := newLifecycleFixture(t)
+	t.Cleanup(func() { _ = fixture.sink.Close() })
 	terminalErr := errors.Join(ErrFailed, errors.New("terminal active fault"))
 	closeErr := errors.New("cleanup fault")
 	fixture.sink.failure = terminalErr
@@ -263,7 +343,7 @@ func TestCloseAfterTerminalFailureKeepsCleanupResultIndependent(t *testing.T) {
 	if !errors.Is(first, closeErr) || errors.Is(first, ErrFailed) || errors.Is(first, terminalErr) {
 		t.Fatalf("Close result = %v, want independent cleanup error", first)
 	}
-	if second := fixture.sink.Close(); !errors.Is(second, first) {
+	if second := fixture.sink.Close(); !samePathErrorIdentity(second, first) {
 		t.Fatalf("repeated Close = %v, first = %v", second, first)
 	}
 	if got := fixture.closes.Load(); got != 1 {
@@ -273,6 +353,7 @@ func TestCloseAfterTerminalFailureKeepsCleanupResultIndependent(t *testing.T) {
 
 func TestClosingRejectionPrecedesTerminalHealth(t *testing.T) {
 	fixture := newLifecycleFixture(t)
+	t.Cleanup(func() { _ = fixture.sink.Close() })
 	fixture.sink.failure = errors.Join(ErrFailed, errors.New("terminal active fault"))
 	fixture.sink.mu.Lock()
 	locked := true
@@ -287,10 +368,6 @@ func TestClosingRejectionPrecedesTerminalHealth(t *testing.T) {
 	if n, err := fixture.sink.Write([]byte("rejected")); n != 0 || !errors.Is(err, fs.ErrClosed) || errors.Is(err, ErrFailed) {
 		t.Fatalf("Write after admission closed = (%d, %v), want fs.ErrClosed only", n, err)
 	}
-	if !fixture.sink.lifeMu.TryLock() {
-		t.Fatal("lifecycle gate held while Close waited for operation mutex")
-	}
-	fixture.sink.lifeMu.Unlock()
 	fixture.sink.mu.Unlock()
 	locked = false
 	if err := awaitValue(t, closeDone); err != nil {
@@ -299,11 +376,12 @@ func TestClosingRejectionPrecedesTerminalHealth(t *testing.T) {
 }
 
 func TestOpenReturnsNewInstanceAfterClose(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "active")
+	path := filepath.Join(testDir(t), "active")
 	first, err := Open(Config{Filename: path})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = first.Close() })
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +389,7 @@ func TestOpenReturnsNewInstanceAfterClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = second.Close() })
 	if first == second {
 		t.Fatal("Open reused a closed Sink instance")
 	}
@@ -340,7 +419,7 @@ type lifecycleFixture struct {
 
 func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "active")
+	path := filepath.Join(testDir(t), "active")
 	// #nosec G304 -- path is constructed below this test's private TempDir.
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -364,25 +443,76 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	fixture.handle = handle
 	fixture.sink = &Sink{file: handle, path: path}
 	fixture.sink.initLifecycle()
+	t.Cleanup(func() { _ = fixture.sink.Close() })
 	return fixture
 }
 
 func waitLifecycle(t *testing.T, sink *Sink, condition func(*Sink) bool) {
 	t.Helper()
 	done := make(chan struct{})
+	cancel := make(chan struct{})
 	go func() {
 		sink.lifeMu.Lock()
 		defer sink.lifeMu.Unlock()
-		for !condition(sink) {
+		for {
+			if condition(sink) {
+				close(done)
+				return
+			}
+			select {
+			case <-cancel:
+				close(done)
+				return
+			default:
+			}
 			sink.lifeCond.Wait()
 		}
-		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
+		close(cancel)
+		sink.lifeMu.Lock()
+		sink.lifeCond.Broadcast()
+		sink.lifeMu.Unlock()
+		<-done
 		t.Fatal("lifecycle condition timed out")
 	}
+}
+
+type condWaitObserver struct {
+	locker sync.Locker
+	waits  chan<- struct{}
+}
+
+func (o *condWaitObserver) Lock() { o.locker.Lock() }
+
+func (o *condWaitObserver) Unlock() {
+	o.locker.Unlock()
+	select {
+	case o.waits <- struct{}{}:
+	default:
+	}
+}
+
+func observeLifecycleWaits(sink *Sink) <-chan struct{} {
+	waits := make(chan struct{}, 32)
+	sink.lifeCond = sync.NewCond(&condWaitObserver{locker: &sink.lifeMu, waits: waits})
+	return waits
+}
+
+func lifecycleOf(sink *Sink) lifecycleState {
+	sink.lifeMu.Lock()
+	defer sink.lifeMu.Unlock()
+	return sink.lifecycle
+}
+
+func samePathErrorIdentity(first, second error) bool {
+	var firstPathError, secondPathError *fs.PathError
+	if !errors.As(first, &firstPathError) || !errors.As(second, &secondPathError) {
+		return false
+	}
+	return firstPathError == secondPathError
 }
 
 func awaitSignal(t *testing.T, signal <-chan struct{}) {

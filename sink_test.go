@@ -211,7 +211,7 @@ func TestConcurrentCloseWaitsForWrite(t *testing.T) {
 	}
 	closers.Wait()
 	for _, err := range results {
-		if !errors.Is(err, closeErr) || !errors.Is(err, results[0]) {
+		if !errors.Is(err, closeErr) || !samePathErrorIdentity(err, results[0]) {
 			t.Fatalf("concurrent close result = %v, first = %v", err, results[0])
 		}
 	}

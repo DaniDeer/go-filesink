@@ -12,16 +12,19 @@ and provide appropriate inherited ACLs.
 
 ## Concurrency status
 
-The current implementation serializes `Write`, `Sync`, `Rotate`, `Maintain`,
-and `Close` through one sink mutex. A synchronous `Maintain` can therefore
-delay writes until recovery, compression, and retention finish. This describes
-the shipped implementation.
+The lifecycle gate admits operations only while the sink is open, tracks
+in-flight calls, makes `Maintain` single-flight, and makes `Close` wait for
+admitted work before releasing the active handle. The zero-value sink remains
+closed, and a closed instance is never reopened. Filesystem work still
+serializes through one operation mutex, so a synchronous `Maintain` can delay
+writes until recovery, compression, and retention finish.
 
 The owner has approved a future concurrent-maintenance architecture in which
 long archive streaming and recovery comparison can proceed outside both
-operation locks after identities are reserved. That architecture is not
-implemented. Alternative A remains the production behavior until C1–C6 and
-final owner review pass. See the [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md)
+operation locks after identities are reserved. C2–C6 of that target remain
+unimplemented; no store lock, reservation protocol, or concurrent archive work
+is active. The current behavior retains Alternative A's full filesystem
+serialization. See the [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md)
 for the approved target and its acceptance boundary.
 
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
