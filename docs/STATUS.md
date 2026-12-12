@@ -10,7 +10,10 @@
   Compatibility, Linux ARM64, Windows AMD64 and macOS ARM64.
 - C5 branch `gfs-c5-correctness-native` starts at that verified main commit.
   Production Go source, dependencies, Nix tooling, devcontainer and CI are
-  unchanged. C5 adds focused test files and updates acceptance/documentation.
+  unchanged. C5 commit `54eee3424ce6d41ade10f286b14beb33a545d68d` has tree
+  `9435d6f8f149a6f0f06f71866450edb084de0b27`; PR #15 is
+  <https://github.com/DaniDeer/go-filesink/pull/15>. It adds focused test
+  files and updates acceptance/documentation.
 - On the actual mounted `/repo` checkout, Nix 2.34.0 / Go 1.26.12
   (`GOTOOLCHAIN=local`, Linux AMD64), 14 deterministic lifecycle, streaming,
   terminal-failure and retention tests passed `go test -race -count=100`.
@@ -53,12 +56,13 @@
   `os.Executable`, and deterministic non-compressible fixture bytes replaced
   `math/rand`. The rerun passed the full code/security gates. No production
   defect was demonstrated and no production implementation was changed.
-- Final-head hosted C5 checks are not yet run. The required Linux AMD64
-  canonical, Go 1.26.2, Linux ARM64, Windows AMD64 and macOS ARM64 checks must
-  pass on the submitted commit before C5 can receive a PASS verdict. Native
-  runtime behavior is only locally exercised on Linux AMD64. C6 and final
-  owner review remain separate requirements before Alternative C production
-  acceptance.
+- Workflow `49039159112` was triggered on PR #15 head
+  `54eee3424ce6d41ade10f286b14beb33a545d68d`. At the latest check, Canonical
+  Quality Gate, Go 1.26.2 Compatibility and Windows AMD64 were in progress;
+  Linux ARM64 and macOS ARM64 were queued. No final-head hosted result is
+  claimed yet. Native runtime behavior is only locally exercised on Linux
+  AMD64. C6 and final owner review remain separate requirements before
+  Alternative C production acceptance.
 
 ## Verified main and licensing
 

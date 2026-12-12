@@ -133,9 +133,11 @@ remain separate milestones.
 
 ## C5 local evidence snapshot
 
-Executed on the actual mounted implementation checkout at the candidate branch
-before its first C5 commit: Nix 2.34.0, Go 1.26.12, Linux AMD64,
-`GOTOOLCHAIN=local`. The six-gate command passed. The full race suite passed
+Executed on the actual mounted implementation checkout for commit
+`54eee3424ce6d41ade10f286b14beb33a545d68d` (tree
+`9435d6f8f149a6f0f06f71866450edb084de0b27`), PR #15: Nix 2.34.0,
+Go 1.26.12, Linux AMD64, `GOTOOLCHAIN=local`. The six-gate command passed.
+The full race suite passed
 three repetitions. Fourteen deterministic lifecycle, streaming, terminal
 failure and retention tests passed 100 race-enabled repetitions. The
 concurrent-progress subprocess interruption and consumer/resource regressions
