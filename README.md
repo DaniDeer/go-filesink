@@ -10,6 +10,20 @@ leave directory mutations to that owner. Existing active bytes are preserved
 and new files are created exclusively. On Windows, use a drive-letter path
 and provide appropriate inherited ACLs.
 
+## Concurrency status
+
+The current implementation serializes `Write`, `Sync`, `Rotate`, `Maintain`,
+and `Close` through one sink mutex. A synchronous `Maintain` can therefore
+delay writes until recovery, compression, and retention finish. This describes
+the shipped implementation.
+
+The owner has approved a future concurrent-maintenance architecture in which
+long archive streaming and recovery comparison can proceed outside both
+operation locks after identities are reserved. That architecture is not
+implemented. Alternative A remains the production behavior until C1–C6 and
+final owner review pass. See the [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md)
+for the approved target and its acceptance boundary.
+
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
 call `Rotate` explicitly. A write larger than the threshold can occupy an
 entire segment. Archives are published as raw files under the sibling

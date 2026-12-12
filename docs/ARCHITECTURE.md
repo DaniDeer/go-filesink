@@ -2,9 +2,20 @@
 
 ## Executive summary
 
-Use one synchronous sink per active path. Serialize the file lifecycle with one mutex, append directly to an owned file, and rotate before accepting a write that would cross the configured size threshold. Give retention and gzip a separate synchronous operation whose errors are visible to the caller. Use exclusive filesystem operations, a private, versioned archive namespace, and conservative recovery that keeps ambiguous data. Production uses the Go standard library.
+Use one synchronous sink per active path. Append directly to an owned file, rotate before accepting a write that would cross the configured size threshold, and keep retention and gzip in explicit maintenance. Use exclusive filesystem operations, a private versioned archive namespace, and conservative recovery that preserves ambiguous data. Production uses the Go standard library.
 
-The owner approved the initial API and behavior at the GFS-01 checkpoint. D4 remains conditional on native qualification. D6's entry and allocation limits are initial internal safeguards. GFS-02 establishes the engineering foundation. The sink implementation begins in GFS-03.
+The current implementation uses Alternative A: one sink mutex serializes all public operations through completion. The owner approved Alternative C as a target that allows active-file operations to proceed during long archive streaming while keeping `Maintain` explicit and synchronous. C is unimplemented; Alternative A remains production behavior and fallback until C1–C6 and final owner review are complete. See [CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md) for the approved target model, behavioral amendments, diagrams and acceptance boundary.
+
+D4's no-replace hard-link publication is qualified on the hosted native targets and remains limited to supported local filesystems. D6's entry and allocation limits are internal safeguards, not storage quotas.
+
+At runtime, `Write` appends accepted bytes to the owned active file. `Rotate`
+publishes a nonempty active file into its private archive namespace and creates
+the replacement. `Maintain` explicitly recovers recognized interrupted gzip
+states, optionally compresses raw archives, and applies retention. `Sync`
+reports the active-file synchronization request; `Close` releases the active
+handle. Alternative A serializes these operations through one mutex. The
+approved but unimplemented Alternative C coordination model is described in
+[CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md).
 
 ## Approved initial public API
 
@@ -75,7 +86,7 @@ Prefer same-filesystem, no-replace hard-link publication via `os.Link` on tested
 | Create a fresh active file exclusively | A missing active file with a valid raw archive permits fresh active creation on restart. If replacement creation fails in-process after the old name was removed, preserve the archive and fail the sink. An unexpected occupant is preserved and never opened as a rollback target. |
 | Finish rotation with distinct raw and active files | Reopen appends to the validated active file. The raw archive remains eligible for later maintenance. |
 
-On a new `Open`, scan and validate an existing namespace before creating or reopening the active file. Resolve only the expected raw/active alias and empty segment states. If active is absent, create exclusively after validation. If active exists, verify it before any alias cleanup. Validate and preserve gzip recovery states for `Maintain`. Unknown entries outside recognized segments can remain in place. Conflicting states inside recognized segments block destructive actions and require investigation.
+On a new `Open`, scan and validate an existing namespace before creating or reopening the active file. Resolve only the expected raw/active alias and empty segment states. If active is absent, create exclusively after validation. If active exists, verify it before any alias cleanup. Validate gzip layouts but leave recognized gzip recovery states for explicit `Maintain`; `Open` does not reconcile interrupted gzip publication. Unknown entries outside recognized segments can remain in place. Conflicting states inside recognized segments block destructive actions and require investigation.
 
 ## Compression, retention and work limits
 
@@ -96,10 +107,10 @@ On a new `Open`, scan and validate an existing namespace before creating or reop
 | --- | --- | --- |
 | D1 | Single owner of a trusted local directory, existing parent, regular append file, restrictive Unix creation modes and inherited Windows ACL. | Cross-process locks or hostile-directory protection would require a separately designed ownership contract. |
 | D2 | Zero disables limits, rotate before a write, keep oversized writes whole and allow empty rotation to do nothing. | Rejecting oversized writes would enforce a stricter size limit and break large writes. |
-| D3 | Explicit synchronous `Maintain`, with no implicit scheduling or close-time maintenance. Expose lifecycle and wrapped I/O errors. | Before-write maintenance would couple write availability to compression/cleanup errors. For go-logx, approve an explicit caller-side trigger and error-reporting policy in GFS-11 because `slog.Logger` discards handler errors. |
-| D4 | Versioned private namespace, same-filesystem hard-link publication, bounded allocation and conservative recovery. | Conditional on native tests. An unsupported filesystem fails safely. Any alternative publication primitive requires owner review. |
+| D3 | Explicit synchronous `Maintain`, with no implicit scheduling or close-time maintenance. Expose lifecycle and wrapped I/O errors. | Current code serializes all operations through one mutex. Alternative C's resource-specific ordering is a future target, not current behavior. Consumer-owned maintenance and error handling are designed separately before GFS-11 because `slog.Logger` discards handler errors. |
+| D4 | Versioned private namespace, same-filesystem hard-link publication, bounded allocation and conservative recovery. | GFS-10 hosted native tests passed on their runner filesystems; this does not qualify every local filesystem. An unsupported filesystem fails safely. Any alternative publication primitive requires owner review. See [release acceptance](RELEASE-READINESS.md#native-acceptance). |
 | D5 | Sync old file during rotation, explicit active-file sync, process interruption recovery with qualified filesystem support. | Power-loss guarantees would require a separate per-platform metadata protocol and crash harness. |
 | D6 | Age, then oldest-first count and charged bytes after gzip. Initial internal safeguards of 4,096 entries and 16 allocation attempts. | A byte quota at every instant or bounded wall-clock time would need different admission and compression policies. |
-| D7 | Root module `github.com/DaniDeer/go-filesink`, package `filesink`, standard-library-only production dependencies, and Go 1.26.12 baseline. | The owner selected MIT; see the root [LICENSE](../LICENSE). License selection is separate from approval to publish a release. Validate Go 1.26.2 separately before claiming compatibility. The release coverage target is at least 90%, with no numeric CI threshold during foundation work. |
+| D7 | Root module `github.com/DaniDeer/go-filesink`, package `filesink`, standard-library-only production dependencies, and Go 1.26.12 baseline. | Go 1.26.2 compatibility is separately verified. The owner-selected MIT terms are in the root [LICENSE](../LICENSE); license selection does not authorize release publication. The release coverage target is at least 90%, with no numeric CI threshold during foundation work. |
 
 See the [acceptance matrix](ACCEPTANCE.md) and [implementation roadmap](ROADMAP.md).
