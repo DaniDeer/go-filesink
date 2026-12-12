@@ -1,5 +1,35 @@
 # GFS-10 standalone release acceptance
 
+## Post-merge record — 2026-12-12
+
+GFS-10 PR #8 was merged from approved head
+`30a805eeb4f9997289d1dbd3e21d946f233064fa` at main commit
+`1967302ef97bb96c71a90aa9104a32a60843f774`. Its tree
+`9fe0db8950f343353e34df9478a87f4bba6c056c` matches the approved GFS-E01
+source tree; PR #8 changed documentation only. All five PR checks passed, and
+the merged-main CI run
+[48865000897](https://github.com/DaniDeer/go-filesink/actions/runs/48865000897)
+completed successfully. The native acceptance below remains applicable
+because the merged source tree is unchanged.
+
+At the time of this GFS-10 record, the owner had selected MIT but main did not
+yet contain license text. PR #9 later resolved that repository gap; the
+separate license merge record below documents the change. Keep this release
+**NOT READY** until release publication receives separate owner approval.
+
+## License merge record — 2026-12-12
+
+PR #9 merged approved head
+`b61858c4a53f71b6695efd4dc1e1da8cd140c1d8` at main commit
+`70237cff28a47c53b39fc86feac7ca153538c5ec`, tree
+`6ac84ec19bd217933f0713f39d33c963d2664962`. The merge tree matches the
+approved head tree and includes the complete MIT text. All five PR checks
+passed; merged-main run
+[48987748507](https://github.com/DaniDeer/go-filesink/actions/runs/48987748507)
+completed successfully. This was a license and documentation change. It does
+not alter the historical GFS-09/GFS-10 source evidence below and does not
+approve release publication.
+
 ## Release summary
 
 Proposed version **v0.1.0**. This would be the first tagged standalone Go
@@ -16,23 +46,20 @@ recorded process-interruption boundaries while the OS remains running. The
 
 **Public distribution status — NOT RELEASE READY.** The owner selected MIT,
 and the complete terms are in the repository-root [LICENSE](../LICENSE).
-The license decision is resolved; separate owner
-approval to publish a release remains outstanding. This licensing change does
-not publish or approve a release. See the [license provenance note](PROVENANCE.md).
+The license decision is resolved; separate owner approval to publish a release
+remains outstanding. This license change does not publish or approve a release.
+See the [license provenance note](PROVENANCE.md).
 
 ## Source and execution record
 
-- [PR #7](https://github.com/DaniDeer/go-filesink/pull/7) was merged from
-  approved head `7b37aa0c91d4fe4be7f19bb2f5c96419c016b9d4`. Its source
-  tree matches merged `main` at commit
-  `6535cdb82f6d5de54c7be273f431e49f364e15b4`, tree
-  `7d67f186bc2b7b8f100331ac473b725f69d8679b`. The workspace was clean
-  before branching. The [merged CI run](https://github.com/DaniDeer/go-filesink/actions/runs/48860108187)
-  has five successful jobs.
-- The GFS-10 candidate changes documentation only. Its pull request body
-  records the exact head, the hosted checkout commit and tree, the CI
-  job results, the coverage artifact, and observed runner environments.
-  Use the job links to validate the record against GitHub's published logs.
+- [PR #8](https://github.com/DaniDeer/go-filesink/pull/8) was merged from
+  approved head `30a805eeb4f9997289d1dbd3e21d946f233064fa`. Its tree matches
+  merged main at `1967302ef97bb96c71a90aa9104a32a60843f774`, tree
+  `9fe0db8950f343353e34df9478a87f4bba6c056c`. All five PR checks passed;
+  the merged-main CI run is linked above.
+- The GFS-10 change was documentation-only. The hosted checks and this
+  release record qualify the unchanged GFS-09 product source. Use the job
+  links to validate exact results and observed runner environments.
 - The [release acceptance matrix](ACCEPTANCE.md#gfs-10-release-acceptance)
   maps every GFS-R01–R18 requirement to implementation and behavioral
   evidence. Coverage is a supplemental measure. The
