@@ -204,3 +204,51 @@ measurements were rerun as C0 tests.
 
 **NOT RELEASE READY for public distribution.** MIT terms are present in the
 repository, but separate owner approval is required for release publication.
+
+## C2 final merged acceptance
+
+- PR #12 merged approved head
+  `4fb3249d88791d5424bc969238de8817ec6ebe73` with tree
+  `48dee5bb8b0e72b3f77d6b18a552435b4d0ad815`. Remote main is merge commit
+  `a3def0aefa8e646b53ea69c162fee2ec53700341` with the same tree. Merged-main
+  workflow `49022391017` passed all five checks.
+- C2 retains full filesystem-operation serialization. C3 starts from this
+  merged baseline and does not activate concurrent streaming.
+
+## C3 finite maintenance and retention
+
+- Branch: `gfs-c3-finite-maintenance`, based on verified merged main
+  `a3def0aefa8e646b53ea69c162fee2ec53700341`. Local implementation acceptance
+  is complete; commit, PR publication and hosted native validation are pending.
+- C3 captures one pass clock and a finite work set of verified segment and
+  archive identities. Recovery can hand the same identity to compression;
+  later inventory entries are never adopted into the transform set. A separate
+  final inventory is validated after transformations. Retention accounts for
+  each completed archive once, applies age first by sequence and then the
+  newest-fitting sequence suffix, stops at required ineligible entries, and
+  assesses limits after completed deletions. Gzip-enabled raw archives outside
+  the initial set count but are not deletion-eligible; gzip-disabled raw
+  archives are ordinarily eligible. `ErrRetentionUnsatisfied` is nonterminal
+  and distinct from native, ambiguous-layout and terminal active errors.
+- C3 continues to hold `activeMu` and `storeMu` throughout recovery,
+  compression and the final-inventory/deletion transaction. C4 streaming
+  concurrency is not implemented. C5/C6 native and characterization acceptance
+  and final owner review remain outstanding.
+- Canonical runtime: mounted rootless/non-privileged Nix container
+  `filesink-gfs02-nix`; Linux AMD64, Nix 2.34.0, Go 1.26.12,
+  `GOTOOLCHAIN=local`. `flake.lock` SHA-256 remained
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- The expanded C3 policy, ownership and lifecycle regression selection passed
+  with `go test -race -count=100`; the complete race suite passed with
+  `go test -race -count=3 ./...`. Linux reported no test skips. The canonical
+  command `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh` passed all six gates after using a temporary Git
+  safe-directory file for `/repo` and forwarding current session proxy
+  settings. TLS verification remained enabled. Coverage is 90.0%, meeting the
+  release target. Extended lint reported zero issues; native and Windows
+  vulnerability scans found no vulnerabilities; 14 Markdown files had zero
+  lint errors; local links had 88 OK, zero errors and 13 excluded.
+- Local execution covers Linux AMD64 only. Native Windows AMD64, Linux ARM64
+  and macOS ARM64 validation is pending hosted PR checks. The final C3 head,
+  hosted CI results, exact commit and pull request will be recorded after
+  publication. No C4, C5, C6, GFS-E04 or GFS-11 work is authorized here.

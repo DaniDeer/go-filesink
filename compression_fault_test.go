@@ -81,7 +81,7 @@ func TestCompressionFailuresPreserveRawAndSkipRetention(t *testing.T) {
 					return os.Remove(path)
 				}
 			}
-			if err := sink.maintainArchives(time.Now(), ops); !errors.Is(err, fault) || errors.Is(err, ErrFailed) {
+			if err := sink.maintainArchives(time.Now(), ops); !errors.Is(err, fault) || errors.Is(err, ErrFailed) || errors.Is(err, ErrRetentionUnsatisfied) {
 				t.Fatalf("maintenance = %v, want the recoverable %s error", err, step)
 			}
 			assertNoLiveReservations(t, sink)
