@@ -2,9 +2,9 @@
 
 ## 1. System overview
 
-Alternative C is the owner-approved architecture under staged implementation. C1 lifecycle admission, C2 ownership domains/identity coordination/live reservations, and C3 finite maintenance work sets/final-inventory retention are implemented. C3 preserves full operation serialization: `activeMu` is acquired by every filesystem operation, and `Rotate` and `Maintain` also hold `storeMu` through their complete transactions, including gzip streaming and recovery comparison. A synchronous maintenance pass can still delay writers. C4–C6 and final owner acceptance remain outstanding, so applications must rely on fully serialized behavior.
+Alternative C is the owner-approved architecture under staged implementation. C1 lifecycle admission, C2 ownership domains/identity coordination/live reservations, C3 finite maintenance work sets/final-inventory retention, and C4 concurrent archive streaming are implemented. `Write`, `Sync` and complete `Rotate` transactions serialize through `activeMu`; when both operation domains are needed, the only nested order is `activeMu` then `storeMu`. `Maintain` uses store-only identity and namespace phases and releases both operation locks during long compression or recovery comparison. C5, C6 and final owner acceptance remain outstanding.
 
-C keeps the existing public API apart from the approved `ErrRetentionUnsatisfied` sentinel and synchronous caller-owned `Maintain`. C1 separated lifecycle admission. C2 added active-file and archive/store ownership and records live transformation reservations. C3 adds the finite transformation snapshot and retention transaction while keeping the C2 locks through all filesystem work. C4 is the later milestone that may release locks after identities are reserved. No worker, timer, queue, callback or production dependency is introduced.
+C keeps the existing public API apart from the approved `ErrRetentionUnsatisfied` sentinel and synchronous caller-owned `Maintain`. C1 separated lifecycle admission. C2 added active-file and archive/store ownership and live transformation reservations. C3 added the finite initial transformation work set and final-inventory retention transaction. C4 releases operation locks only for long streaming after verified handles and identities are reserved. No worker, timer, queue, callback or production dependency is introduced.
 
 C is intended to reduce same-sink write contention during long compression and gzip recovery comparison. It does not promise a latency target, fairness, cancellation, a bound on filesystem calls or shutdown, a hard disk quota, cross-process coordination, hostile-directory protection or power-loss durability. See [ARCHITECTURE.md](ARCHITECTURE.md) for shared API and filesystem contracts.
 
@@ -41,10 +41,10 @@ The boxes describe responsibilities, not proposed packages or exported types.
 | Domain | Owns | Synchronization contract |
 | --- | --- | --- |
 | Lifecycle gate | Open/closing/closed admission, admitted-operation count, single-flight `Maintain`, queued maintainers and cached `Close` result. | Held only for in-memory admission, state changes and waits. Released before either operation lock or filesystem I/O. |
-| Active domain (`activeMu`) | Active handle, canonical active path and cached accepted size. | C2 holds it across every filesystem operation, preserving full serialization without another operation mutex. |
-| Archive/store domain (`storeMu`) | Terminal active health and its cause; published active-file identity; archive root and marker identities; sequence allocation; live reservations; namespace transitions and archive inventory. | Acquired only after `activeMu`. `Rotate` and `Maintain` hold it for complete transactions in C2, including streaming. C4 may later release it during reserved streaming. |
+| Active domain (`activeMu`) | Active handle, canonical active path and cached accepted size. | Serializes `Write`, `Sync`, `Close` cleanup and complete rotation. Maintenance does not acquire it. |
+| Archive/store domain (`storeMu`) | Terminal active health and its cause; published active-file identity; archive root and marker identities; sequence allocation; live reservations; namespace transitions and archive inventory. | `Rotate` nests it after `activeMu`. Maintenance uses it alone for scans/setup/commit and releases it during long compression or recovery comparison. |
 
-The terminal health state and published active-path identity have one source of truth under `storeMu`; there is no duplicate atomic health field. `Open` initializes the published identity after it acquires a new sink. Rotation publishes its replacement identity while holding `activeMu` followed by `storeMu`. `Maintain` checks the current published identity under `storeMu` directly. There is no separate active-generation refresh loop. An unexpected identity mismatch stops the pass before destructive mutation. C2 has no separate serialization mutex: `activeMu` is the all-filesystem-operation gate, and nested order is only `activeMu -> storeMu`.
+The terminal health state and published active-path identity have one source of truth under `storeMu`; there is no duplicate atomic health field. `Open` initializes the published identity after it acquires a new sink. Rotation publishes its replacement identity while holding `activeMu` followed by `storeMu`. Maintenance checks the current published active identity under `storeMu` at inventory, reservation, publication and destructive boundaries; it never relies on a stale pass-start identity. There is no active-generation refresh loop. No code acquires `activeMu` while holding `storeMu`.
 
 ## 3. Normal data flow and rotation
 
@@ -81,7 +81,7 @@ An empty manual rotation is a no-op. No overwrite-capable rename or copy/truncat
 
 **C1 implementation:** lifecycle state, admitted-operation accounting, single-flight `Maintain`, queued-maintenance rejection, and the `Close` barrier described below are implemented. The lifecycle gate is separate from both C2 operation domains.
 
-**C2 implementation:** active-file and archive/store state have distinct owners. The active lock remains held throughout each filesystem operation. Rotation and maintenance also hold the store lock throughout their transaction; streaming does not overlap another operation. The reservation protocol is active, but is preparatory for future lock release rather than a concurrency promise.
+**At the C2 milestone boundary:** active-file and archive/store state had distinct owners. The active lock remained held throughout each filesystem operation, and maintenance held the store lock through streaming. C4 later activated the reservation-based release boundary described in §5.
 
 Lifecycle/admission and active-file health are separate dimensions. A zero-value `Sink` is closed. `Open` returns a new acquired sink; it does not reopen an existing closed instance. A successfully opened instance moves from open to closing to closed. Health begins healthy and can become terminally failed. `Close` remains permitted after failure and does not restore health.
 
@@ -129,17 +129,17 @@ sequenceDiagram
 
 ### Lock order and remaining contention
 
-The lifecycle gate is released before either operation lock is acquired. Every admitted filesystem operation serializes on `activeMu`; when both domains are needed, code then acquires `storeMu`. Ordinary `Write` and `Sync` take `storeMu` only for an in-memory terminal-health check, then perform the file operation under `activeMu`; they do not add filesystem identity calls to the normal path. Identity validation remains at Open, rotation, maintenance entry and relevant namespace mutation boundaries. Maintenance checks the currently published active identity under `storeMu`, rather than retaining a one-time handle-derived snapshot. `Rotate` and `Maintain` retain `storeMu` across their full namespace transaction. `Close` drains admission and takes only `activeMu` for handle cleanup. No code acquires `activeMu` while holding `storeMu`.
+The lifecycle gate is released before either operation lock is acquired. `Write`, `Sync` and `Close` cleanup use `activeMu`; `Rotate` holds `activeMu` then `storeMu` for its complete transaction. Ordinary `Write` and `Sync` take `storeMu` only for an in-memory terminal-health check and add no path or handle identity syscall to the normal path. Maintenance uses `storeMu` alone for inventory, reservation and namespace work, and releases it during long compression or comparison. It validates the currently published active identity at each required boundary. No code acquires `activeMu` while holding `storeMu`.
 
-This is the C2 interim serialization mechanism; it does not add a third operation mutex. It intentionally retains the existing observable behavior that a long compression or recovery comparison blocks `Write`, `Sync`, `Rotate`, and `Close` after admitted work drains. Reservations are registered and validated under `storeMu`, but no competing archive scan runs while maintenance holds the store lock. C2 makes no progress, fairness, syscall-latency, cancellation, or shutdown-time promise.
+There is no global serialization lock or third operation mutex. The long stream is outside both operation locks, so `Write`, `Sync` and permitted `Rotate` can progress while it is blocked. Setup, inventory scans, publication, cleanup and final retention still contend on `storeMu`; rotation can also queue behind an active operation. C4 proves progress at the stream boundary, not a latency, fairness, cancellation or shutdown-time guarantee.
 
-C4 acceptance will measure progress during reserved streaming and residual contention during scans, publication, and final retention. Those are future measurements, not binding service objectives.
+C6 will characterize normal-write overhead and residual contention during scans, publication and final retention. Those measurements are not binding service objectives.
 
-## 5. Reservations and future concurrent maintenance
+## 5. Reservations and concurrent maintenance
 
 `Maintain` remains explicit, synchronous to its caller, and single-flight per sink. C2 registers a live reservation for each compression or interrupted gzip recovery before the transformation begins. The reservation contains verified archive-root and marker identities, segment path and identity, expected raw/stage/published file identities, and current phase. Stage identity and publication phase are updated under `storeMu` as the operation proceeds.
 
-In C2 the reservation is not used to release `storeMu`: both operation locks remain held through streaming. The reservation records ownership and prepares a validated handoff for a later milestone. C3 implements the finite initial transformation work set and final-inventory retention transaction; C2 alone did not include them.
+The reservation protects the verified namespace while owned handles are used outside operation locks. C3 provides the finite initial transformation work set and final-inventory retention transaction; C4 activates the release boundary only around long streams.
 
 Scans under `storeMu` validate that every in-memory reservation matches an observed recognized segment, then classify an entry as one of:
 
@@ -149,11 +149,11 @@ Scans under `storeMu` validate that every in-memory reservation matches an obser
 4. A recognized persisted interrupted compression state: it matches a documented raw/stage/gzip combination below and has no live reservation. `Maintain` may recover it after revalidating all identities.
 5. Unknown or ambiguous state: names, types, identities, or combinations do not match these cases. Preserve it and return an error; never adopt or delete it.
 
-Only one transformation runs per sink. Since C2 holds `activeMu` and `storeMu` throughout `Maintain`, rotation and competing scans cannot interleave with its transformation. Before each namespace transition, maintenance checks terminal health and revalidates root, marker, segment, source and destination identities. No rotation reservation is needed while rotation itself holds both locks through active-path replacement.
+Only one transformation runs per sink. Rotation and unrelated scans may interleave with a stream, but cannot adopt, recover, remove or count a matching live transformation as completed. Before every namespace transition, maintenance checks terminal health and revalidates the current active path, root, marker, segment, source, stage and destination identities. No rotation reservation is needed because rotation remains indivisible under `activeMu` followed by `storeMu`.
 
 Reservations are released only after owned handles are closed on success, error or ambiguity. Releasing an in-memory reservation does not delete or adopt disk artifacts. If uncertain names remain, the next scan classifies them from persisted evidence and preserves them again. Process exit discards live reservations; `Open` uses only the documented rotation recovery, while `Maintain` handles documented gzip recovery.
 
-The following sequence is the **future C4 target**, not current C2 behavior:
+The following sequence shows the **implemented C4 boundary**:
 
 ```mermaid
 sequenceDiagram
@@ -163,18 +163,19 @@ sequenceDiagram
     participant W as Write or Sync
     participant A as Active domain
     participant R as Rotate
-    M->>S: snapshot identities; register reservation; open raw and exclusive stage
-    S-->>M: release store domain
-    M->>Z: stream or compare outside operation locks
-    W->>A: acquire active domain; check health under store domain
-    A-->>W: complete while archive stream is blocked
-    R->>A: acquire active domain
-    R->>S: reserve and publish next rotation transaction
-    S-->>R: publish new active identity; release store domain
-    R-->>A: release active domain
-    Note over M,Z: Release stream barrier
-    M->>Z: finish the initially reserved segment only
-    Note over M,S: The later raw archive remains outside this transform work set
+    M->>S: validate current state; reserve captured identity; open raw/create stage
+    S-->>M: release storeMu
+    M->>Z: stream or compare with neither operation lock held
+    W->>A: acquire activeMu; check health under storeMu
+    A-->>W: append or Sync can complete
+    R->>A: acquire activeMu, then storeMu
+    R->>S: complete protected rotation transaction
+    S-->>R: publish current active identity
+    R-->>A: release both locks
+    Note over M,Z: Streaming may continue during writes and rotations
+    M->>S: reacquire storeMu; validate live reservation and current active identity
+    S->>S: no-replace publish; remove verified stage then raw; release reservation
+    Note over M,S: Later raw archive stays outside W0 but enters final retention inventory
 ```
 
 ## 6. Archive publication and recovery
@@ -183,7 +184,7 @@ sequenceDiagram
 
 The normal compression path is not a recovery readback. The baseline implementation in `compression.go` verifies the segment/source identity, opens raw for reading, creates `raw.gz.tmp` exclusively, streams bytes through a gzip writer, checks the copied byte count against the raw size, closes the gzip encoder, syncs the stage, and checks both owned file closes. It then verifies the stage and store identities, publishes `raw.gz` using no-replace `os.Link`, removes the verified stage alias, revalidates, and removes raw last. It does not decompress and compare every normally generated gzip file before deleting raw.
 
-The current C2 implementation retains `activeMu` and `storeMu` for this full operation. A later C4 implementation may place only the long stream outside operation locks using the reservation protocol above. Both preserve this operation order and proof: raw remains until all required checks, no-replace publication, stage cleanup, and identity revalidation succeed. The following sequence shows the future C4 synchronization boundary; C2 does not release the store lock there.
+The C4 implementation holds `storeMu` through setup, releases both operation locks during the long stream, and reacquires `storeMu` for identity validation and commit. Raw remains until byte-count validation, encoder close, stage sync and handle cleanup succeed, followed by no-replace publication, stage cleanup and identity revalidation.
 
 ```mermaid
 sequenceDiagram
@@ -255,7 +256,7 @@ Subprocess interruption tests establish recovery with the operating system still
 
 ## 7. Retention and storage accounting
 
-The following finite-work-set and final-inventory rules are the implemented **C3 contract**. The C2 lock model remains in force and prevents rotations from interleaving with maintenance.
+The following finite-work-set and final-inventory rules are the implemented **C3 contract**, with C4 stream interleavings described below.
 
 - Count each verified archive once. For `MaxTotalBytes`, charge one logical payload: published gzip size if valid gzip exists, otherwise raw size. Exclude active, stage, metadata and allocated-block overhead.
 - Capture one clock value for the pass. `MaxAge` eligibility is computed from each recorded rotation timestamp, independently of sequence order. Clock changes can make timestamps nonmonotonic with sequence.
@@ -270,7 +271,7 @@ The owner-approved consistency point is inside the final store transaction. Hold
 
 This transaction may scan up to the entry cap and perform slow filesystem calls. It can delay rotation and can delay a `Write` or `Sync` at their `storeMu` health check while they hold `activeMu`. Once assessment releases `storeMu`, a later rotation may linearize after the assessment and create temporary overshoot before `Maintain` returns. Do not retry indefinitely to chase later rotations. This is not a continuous quota guarantee.
 
-The following transaction diagram is the **implemented C3 pipeline**. C3 keeps both operation locks throughout; there is no concurrent Rotate participant:
+The following transaction diagram is the **implemented C3/C4 pipeline**. The final retention transaction holds `storeMu` continuously, while rotation may interleave with earlier streaming:
 
 ```mermaid
 sequenceDiagram
@@ -278,8 +279,11 @@ sequenceDiagram
     participant S as Store domain
     M->>S: validate current active, root, marker and initial inventory
     S->>S: capture finite identity work set W0
-    Note over M,S: Hold activeMu and storeMu throughout recovery and compression of W0
-    M->>S: complete each captured transformation; preserve completed progress on failure
+    M->>S: register one captured transformation under storeMu
+    S-->>M: release both operation locks for stream
+    M->>M: stream; concurrent Rotate may publish later raw entries
+    M->>S: reacquire storeMu; validate and complete captured transformation
+    M->>S: repeat for remaining items in finite W0 only
     S->>S: validate final inventory; plan age then oldest-prefix deletions
     S->>S: verify identities and delete eligible entries
     S->>S: assess policy after completed deletions
@@ -288,7 +292,7 @@ sequenceDiagram
     else required deletion blocked by an ineligible entry
         S-->>M: ErrRetentionUnsatisfied; preserve blocked and newer entries
     end
-    M-->>M: release storeMu then activeMu
+    M-->>M: release storeMu; later rotations may occur after assessment
 ```
 
 An ambiguous inventory or native I/O error is returned as such, not relabeled as policy-only. `ErrRetentionUnsatisfied` is the single approved additive public sentinel, now implemented, nonterminal, and discoverable with `errors.Is`.
@@ -303,9 +307,9 @@ The archive-entry cap bounds namespace bookkeeping; allocation retries bound col
 
 `ErrFailed` remains the terminal active-ownership classification. Native causes stay inspectable through `errors.Is` and `errors.As`. `ErrRetentionUnsatisfied` is nonterminal. No broader error hierarchy is approved. A maintenance failure does not revoke already accepted writes or alter the cached `Close` cleanup result. Callers observe `Maintain` errors and own retry/backoff; do not busy-loop.
 
-If a later concurrent implementation allows rotation to publish terminal active failure while maintenance is streaming, maintenance must check that state before any later destructive transition. It must not reserve another segment or begin retention. It may finish non-destructive work on its already reserved segment only while ownership remains provable. On terminal failure or uncertainty it stops, preserves remaining evidence, closes owned handles, releases reservations, and joins independent causes without losing `errors.Is(err, ErrFailed)`. C2 cannot create this interleaving because it retains full operation serialization.
+If rotation publishes terminal active failure while maintenance is streaming, maintenance checks that state before any later destructive transition. It does not reserve another segment or begin retention. It stops, preserves remaining evidence, closes owned handles, releases the reservation, and joins independent causes without losing `errors.Is(err, ErrFailed)`. It does not attempt cleanup solely to tidy the namespace.
 
-The following sequence describes the **future C4 failure interleaving**, not current C2 behavior:
+The following sequence describes the **implemented C4 failure interleaving**:
 
 ```mermaid
 sequenceDiagram
@@ -358,4 +362,4 @@ Platform assumptions remain those in [ARCHITECTURE.md](ARCHITECTURE.md): trusted
 
 ## Acceptance evidence boundary
 
-GFS-10 hosted native evidence accepted Alternative A. C1 adds lifecycle admission and its Close barrier; it was merged after hosted checks passed. C2 implements separate active/store ownership, active identity publication and mismatch failure, store identity snapshots, phase-tracked live reservations, and reservation-aware scans while retaining full filesystem-operation serialization. C2's local Linux race/fault results and six canonical gate outcomes are tracked in [STATUS.md](STATUS.md); hosted native checks and owner review remain outstanding. C3 retention-policy changes, C4 streaming concurrency, C5 expanded native/resource acceptance, and C6 comparative characterization are not implemented. C5, C6 and final owner review are required before Alternative C is production-accepted.
+GFS-10 hosted native evidence accepted Alternative A. C1 adds lifecycle admission and its Close barrier; C2 adds separate active/store ownership, active identity publication and mismatch failure, store identity snapshots, phase-tracked live reservations and reservation-aware scans. C3 adds the finite transform set and retention policy. C4 activates progress during reserved streaming, with local barrier and race evidence tracked in [STATUS.md](STATUS.md); current hosted C4 checks are pending. C5 expanded native/resource acceptance and C6 comparative characterization remain outstanding. C5, C6 and final owner review are required before Alternative C is production-accepted.

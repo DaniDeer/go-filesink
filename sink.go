@@ -8,8 +8,10 @@ import (
 	"sync"
 )
 
-// Sink owns an append handle, admits operations through its lifecycle gate, and
-// serializes filesystem operations through activeMu. Its zero value is closed.
+// Sink owns an append handle and admits operations through its lifecycle gate.
+// activeMu serializes active-file operations and the complete rotation
+// transaction; long maintenance streams run outside both operation locks after
+// their archive identities are reserved. Its zero value is closed.
 // A Sink must not be copied after first use.
 type Sink struct {
 	activeMu     sync.Mutex
@@ -230,9 +232,9 @@ func (s *Sink) operationError(op string) error {
 	return s.operationErrorLocked(op)
 }
 
-// operationErrorLocked requires activeMu and storeMu. Every filesystem
-// operation takes activeMu first; this is the temporary full-serialization
-// mechanism while archive/store state has its own ownership domain.
+// operationErrorLocked requires activeMu and storeMu. Active-file operations
+// acquire activeMu before storeMu; maintenance uses storeMu alone for archive
+// ownership phases and releases it during long streams.
 func (s *Sink) operationErrorLocked(op string) error {
 	if err := s.activeHealthErrorLocked(op); err != nil {
 		return err

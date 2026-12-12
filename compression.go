@@ -28,6 +28,18 @@ type compressionOps struct {
 	remove    func(string) error
 }
 
+type compressionSession struct {
+	segment compressionSegment
+	raw     io.ReadCloser
+	stage   activeFile
+}
+
+type recoverySession struct {
+	segment   compressionSegment
+	raw       io.ReadCloser
+	published io.ReadCloser
+}
+
 func filesystemCompression() compressionOps {
 	return compressionOps{
 		open: openArchiveForRead,
@@ -71,42 +83,123 @@ func captureMaintenanceWorkSet(scan archiveScan, gzipEnabled bool) []maintenance
 	return work
 }
 
-// prepareArchives processes only the identities captured at pass start. It
-// runs with activeMu then storeMu held; C2 retains both locks through streams.
+// prepareArchives processes only identities captured at pass start. It holds
+// storeMu for setup and commit phases, and releases it during long streams.
 func (s *Sink) prepareArchives(scan archiveScan, work []maintenanceWorkItem, checkStore func() error, ops compressionOps) error {
 	for _, item := range work {
 		segment := item.segment
-		if err := segment.verify(checkStore); err != nil {
-			return pathError("verify maintenance work", segment.dir.path, err)
-		}
 
 		if item.recover {
-			reservation := s.reserveTransformationLocked(scan, segment, reservationRecovering)
-			segment.reservation = reservation
-			err := segment.reconcile(checkStore, ops)
-			s.releaseTransformationLocked(segment.dir.path, reservation)
-			if err != nil {
-				return pathError("recover gzip", segment.dir.path, err)
+			if segment.published == nil {
+				// Removing a recognized unpublished stage has no long comparison.
+				s.storeMu.Lock()
+				if err := segment.verify(checkStore); err != nil {
+					s.storeMu.Unlock()
+					return pathError("verify maintenance work", segment.dir.path, err)
+				}
+				reservation := s.reserveTransformationLocked(scan, segment, reservationRecovering)
+				segment.reservation = reservation
+				err := segment.removeStage(checkStore, ops)
+				s.releaseTransformationLocked(segment.dir.path, reservation)
+				if err == nil {
+					var rawRemains bool
+					segment, rawRemains, err = refreshRecoveredWorkItem(item, checkStore)
+					item.compress = item.compress && rawRemains
+				}
+				s.storeMu.Unlock()
+				if err != nil {
+					return pathError("recover gzip", item.segment.dir.path, err)
+				}
+			} else {
+				s.storeMu.Lock()
+				recovery, err := s.beginRecoveryLocked(scan, segment, checkStore, ops)
+				if err != nil {
+					s.storeMu.Unlock()
+					return pathError("open gzip recovery", segment.dir.path, err)
+				}
+				s.storeMu.Unlock()
+				// Comparison can read arbitrarily large archives. No operation lock
+				// is held; rotation may proceed while the reservation protects them.
+				compareErr := errors.Join(
+					compareGzip(recovery.raw, recovery.published, recovery.segment.raw.Size()),
+					recovery.published.Close(), recovery.raw.Close(),
+				)
+				s.storeMu.Lock()
+				err = s.finishRecoveryLocked(recovery, compareErr, checkStore, ops)
+				if err == nil {
+					var rawRemains bool
+					segment, rawRemains, err = refreshRecoveredWorkItem(item, checkStore)
+					item.compress = item.compress && rawRemains
+				}
+				s.storeMu.Unlock()
+				if err != nil {
+					return pathError("recover gzip", item.segment.dir.path, err)
+				}
 			}
-			var rawRemains bool
-			segment, rawRemains, err = refreshRecoveredWorkItem(item, checkStore)
-			if err != nil {
-				return pathError("verify recovered gzip", item.segment.dir.path, err)
-			}
-			item.compress = item.compress && rawRemains
 		}
 
 		if item.compress {
+			s.storeMu.Lock()
+			if err := segment.verify(checkStore); err != nil {
+				s.storeMu.Unlock()
+				return pathError("verify maintenance work", segment.dir.path, err)
+			}
 			reservation := s.reserveTransformationLocked(scan, segment, reservationPreparing)
 			segment.reservation = reservation
-			err := segment.compress(checkStore, ops)
-			s.releaseTransformationLocked(segment.dir.path, reservation)
+			session, err := segment.beginCompression(checkStore, ops)
+			if err != nil {
+				s.releaseTransformationLocked(segment.dir.path, reservation)
+				s.storeMu.Unlock()
+				return pathError("prepare compression", segment.path(rawArchive), err)
+			}
+			s.storeMu.Unlock()
+
+			streamErr := session.stream(ops)
+			s.storeMu.Lock()
+			err = s.finishCompressionLocked(session, streamErr, checkStore, ops)
+			s.storeMu.Unlock()
 			if err != nil {
 				return pathError("compress", segment.path(rawArchive), err)
 			}
 		}
 	}
 	return nil
+}
+
+func (s *Sink) beginRecoveryLocked(scan archiveScan, segment compressionSegment, checkStore func() error, ops compressionOps) (*recoverySession, error) {
+	if err := segment.verify(checkStore); err != nil {
+		return nil, err
+	}
+	reservation := s.reserveTransformationLocked(scan, segment, reservationRecovering)
+	segment.reservation = reservation
+	raw, err := ops.open(segment.path(rawArchive), segment.raw)
+	if err != nil {
+		s.releaseTransformationLocked(segment.dir.path, reservation)
+		return nil, err
+	}
+	published, err := ops.open(segment.path(gzipArchive), segment.published)
+	if err != nil {
+		closeErr := raw.Close()
+		s.releaseTransformationLocked(segment.dir.path, reservation)
+		return nil, errors.Join(err, closeErr)
+	}
+	return &recoverySession{segment: segment, raw: raw, published: published}, nil
+}
+
+func (s *Sink) finishRecoveryLocked(session *recoverySession, compareErr error, checkStore func() error, ops compressionOps) error {
+	segment := session.segment
+	reservation := segment.reservation
+	defer s.releaseTransformationLocked(segment.dir.path, reservation)
+	if err := s.validateLiveReservationLocked(reservation); err != nil {
+		return errors.Join(compareErr, err)
+	}
+	if compareErr != nil {
+		return compareErr
+	}
+	if err := segment.verify(checkStore); err != nil {
+		return err
+	}
+	return segment.finishPublication(checkStore, ops)
 }
 
 // refreshRecoveredWorkItem accepts only the completed transitions from a
@@ -203,56 +296,89 @@ func openArchiveForRead(path string, expected fs.FileInfo) (io.ReadCloser, error
 	return file, nil
 }
 
-func (s compressionSegment) compress(checkStore func() error, ops compressionOps) error {
+func (s compressionSegment) beginCompression(checkStore func() error, ops compressionOps) (*compressionSession, error) {
 	if err := s.verify(checkStore); err != nil {
-		return err
+		return nil, err
 	}
 	raw, err := ops.open(s.path(rawArchive), s.raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stagePath := s.path(gzipStage)
 	stage, err := ops.create(stagePath)
 	if err != nil {
-		return errors.Join(err, raw.Close())
+		return nil, errors.Join(err, raw.Close())
 	}
 	identity, err := checkOpenedFile(stagePath, stage, nil)
 	if err != nil {
-		return errors.Join(err, stage.Close(), raw.Close())
+		return nil, errors.Join(err, stage.Close(), raw.Close())
 	}
+	s.stage = identity
 	s.setReservationStage(identity, reservationStreaming)
-
-	writeErr := writeCompressedArchive(raw, stage, s.raw.Size(), ops)
-	// Writes update stage metadata. Keep the original identity check and
-	// capture the finished size and timestamp after the handles close.
-	s.stage, err = verifyIdentity(stagePath, identity)
-	if err != nil {
-		return errors.Join(writeErr, err)
-	}
-	s.setReservationStage(s.stage, reservationStreaming)
-	if writeErr != nil {
-		return errors.Join(writeErr, s.removeStage(checkStore, ops))
-	}
-	if err := s.verify(checkStore); err != nil {
-		return err
-	}
-	if err := ops.link(stagePath, s.path(gzipArchive)); err != nil {
-		// Keep the raw file and stage. A conflicting final name is evidence.
-		return err
-	}
-	s.published = s.stage
-	if s.reservation != nil {
-		s.reservation.published = s.published
-		s.reservation.phase = reservationPublished
-	}
-	return s.finishPublication(checkStore, ops)
+	return &compressionSession{segment: s, raw: raw, stage: stage}, nil
 }
 
+func (session *compressionSession) stream(ops compressionOps) error {
+	return writeCompressedArchive(session.raw, session.stage, session.segment.raw.Size(), ops)
+}
+
+// setReservationStage requires storeMu; callers publish the new identity and
+// phase while rotation and archive scans are excluded.
 func (s compressionSegment) setReservationStage(identity fs.FileInfo, phase reservationPhase) {
 	if s.reservation != nil {
 		s.reservation.stage = identity
 		s.reservation.phase = phase
 	}
+}
+
+func (s *Sink) finishCompressionLocked(session *compressionSession, streamErr error, checkStore func() error, ops compressionOps) error {
+	segment := session.segment
+	reservation := segment.reservation
+	defer s.releaseTransformationLocked(segment.dir.path, reservation)
+	if err := s.validateLiveReservationLocked(reservation); err != nil {
+		return errors.Join(streamErr, err)
+	}
+	stagePath := segment.path(gzipStage)
+	stageInfo, err := verifyIdentity(stagePath, segment.stage)
+	if err != nil {
+		return errors.Join(streamErr, err)
+	}
+	segment.stage = stageInfo
+	reservation.stage = stageInfo
+	// The streaming phase allows stage size and modification time to change.
+	// Once its writer is closed, snapshot that metadata under storeMu for all
+	// subsequent identity and publication checks.
+	if err := segment.verify(checkStore); err != nil {
+		return errors.Join(streamErr, err)
+	}
+	if streamErr != nil {
+		return errors.Join(streamErr, segment.removeStage(checkStore, ops))
+	}
+	if err := ops.link(stagePath, segment.path(gzipArchive)); err != nil {
+		// Keep the raw file and stage. A conflicting final name is evidence.
+		return err
+	}
+	segment.published = segment.stage
+	reservation.published = segment.published
+	reservation.phase = reservationPublished
+	return segment.finishPublication(checkStore, ops)
+}
+
+func (s *Sink) validateLiveReservationLocked(reservation *archiveReservation) error {
+	if reservation == nil || s.reservations[reservation.segment.path] != reservation {
+		return invalidArchive(archiveDir(s.path), "maintenance reservation is no longer live")
+	}
+	scan, err := s.scanForMaintenanceLocked()
+	if err != nil {
+		return err
+	}
+	for _, live := range scan.live {
+		if filepath.Clean(live.path) == filepath.Clean(reservation.segment.path) &&
+			os.SameFile(live.info, reservation.segment.info) {
+			return nil
+		}
+	}
+	return invalidArchive(reservation.segment.path, "maintenance reservation is absent from the current inventory")
 }
 
 func writeCompressedArchive(raw io.ReadCloser, stage activeFile, size int64, ops compressionOps) error {
@@ -266,27 +392,6 @@ func writeCompressedArchive(raw io.ReadCloser, stage activeFile, size int64, ops
 		writeErr = stage.Sync()
 	}
 	return errors.Join(writeErr, stage.Close(), raw.Close())
-}
-
-func (s compressionSegment) reconcile(checkStore func() error, ops compressionOps) error {
-	if s.published == nil {
-		return s.removeStage(checkStore, ops)
-	}
-	if err := s.verify(checkStore); err != nil {
-		return err
-	}
-	raw, err := ops.open(s.path(rawArchive), s.raw)
-	if err != nil {
-		return err
-	}
-	published, err := ops.open(s.path(gzipArchive), s.published)
-	if err != nil {
-		return errors.Join(err, raw.Close())
-	}
-	if err := errors.Join(compareGzip(raw, published, s.raw.Size()), published.Close(), raw.Close()); err != nil {
-		return err
-	}
-	return s.finishPublication(checkStore, ops)
 }
 
 func (s compressionSegment) removeStage(checkStore func() error, ops compressionOps) error {
