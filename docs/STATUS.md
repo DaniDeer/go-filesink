@@ -2,12 +2,15 @@
 
 ## Verified main and licensing
 
-- C1 starts from accepted C0 main commit
+- C0 main commit was
   `1fe302517435dd7bd8677ca7cab41ead6e46f4b8`, tree
   `2e55807ccacc52910f7e83a417d45f2f5a34b2bd`, with `flake.lock` SHA-256
   `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-- PR #10 merged this baseline after owner review. The MIT license and separate
-  release-approval boundary remain unchanged.
+- PR #10 merged that baseline after owner review. PR #11 merged C1 as commit
+  `58351d56b31e55e2ce98c757ce354cbfeff169fd`; its tree is
+  `4c50ed89238e7f9d800aafd9b92f8f872c00c2b6`, identical to the accepted C1
+  head tree. Merged-main CI run `49012125139` passed. The MIT license and
+  separate release-approval boundary remain unchanged.
 
 ## Historical GFS-09/GFS-10 evidence
 
@@ -43,7 +46,7 @@ measurements were rerun as C0 tests.
   single-flight `Maintain`, queued-maintenance rejection, and a `Close` drain
   barrier. All filesystem operations still serialize under the existing
   operation mutex. No C2 store locks/reservations or public API changes were
-  introduced.
+  introduced in the C1 change.
 - Regression-first evidence: `TestCloseStopsAdmissionAndDrainsAdmittedWrite`
   failed before the behavior change at the expected missing lifecycle-state
   barrier, then the complete test suite passed after implementation.
@@ -89,7 +92,113 @@ measurements were rerun as C0 tests.
   Linux recorded no test skips, lint reported zero issues, and native and
   Windows vulnerability scans reported no findings. The earlier hosted failures
   remain part of the acceptance history; final-head hosted results are required
-  before C1 acceptance.
+  before C1's final hosted acceptance.
+
+## C1 final merged acceptance
+
+- PR #11 merged from `gfs-c1-lifecycle-admission` at
+  `642013ba51b813af6d660ee609f283e4c0d9d1b0`; the merge commit is
+  `58351d56b31e55e2ce98c757ce354cbfeff169fd`. All five PR checks passed on
+  the reviewed head, and merged-main CI run `49012125139` passed. Hosted Linux
+  ARM64 and macOS ARM64 failures from the initial review remain recorded above
+  with their test-synchronization and path-fixture corrections.
+- C1 remains the accepted lifecycle layer. C2 is now a separate implementation
+  milestone. No production API change was part of C1.
+
+## C2 archive ownership and coordination
+
+- C2 branch `gfs-c2-archive-ownership` is based on merged-main commit
+  `58351d56b31e55e2ce98c757ce354cbfeff169fd` and tree
+  `4c50ed89238e7f9d800aafd9b92f8f872c00c2b6`. No production API, module
+  dependency, toolchain, Nix, devcontainer, or CI change is in scope.
+- `activeMu` owns the handle, path, accepted size, and full operation
+  serialization. `storeMu` owns active identity and terminal health, root and
+  marker identities, sequence allocation, and live transformations. Nested
+  order is only `activeMu -> storeMu`; `Close` waits for lifecycle admission to
+  drain, then closes the handle under `activeMu`. Both locks remain held through
+  rotation and maintenance streaming; C4 concurrency is not enabled.
+- Compression and gzip-recovery reservations track archive identities and
+  phases. Matching scans classify them as live work, not abandoned recovery or
+  retention candidates. Reservation release follows owned-handle cleanup on
+  success and injected failures. Exact-byte, no-replace, interruption,
+  retention, Windows-specific tests remain in the suite.
+- Runtime preflight: rootless, non-privileged container
+  `filesink-gfs02-nix` (ID `e422ec710f5814ac9494854819beed9d293fec0067aa74b289af694a30a687be`),
+  image `nixos/nix@sha256:b9c9611c8530fa8049a1215b20638536e1e71dcaf85212e47845112caf3adeea`,
+  mounted implementation checkout `/repo`; Nix 2.34.0, Go 1.26.12
+  linux/amd64, `GOTOOLCHAIN=local`. `flake.lock` SHA-256 remained
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- At the initial C2 checkpoint, focused lifecycle, active/store identity,
+  reservation classification and release tests passed with
+  `go test -race -count=100` (14 tests). The full suite passed with
+  `go test -race -count=3 ./...`; Linux reported no skips.
+- `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh` passed all six gates: infrastructure and locked flake
+  checks, Go formatting/imports, module/build/vet/windows-vet/lint, race tests
+  and coverage, native plus Windows-context vulnerability scans, and Markdown
+  and local-link validation. Coverage is 89.2%; the 90% release target remains
+  open and no numeric CI threshold or coverage-only test was added. Extended
+  lint reported 0 issues; vulnerability scans reported no findings; 14 Markdown
+  files linted with 0 errors; local links had 88 OK, 0 errors and 13 excluded.
+- Validation ran on Linux AMD64 only. Native Windows AMD64, Linux ARM64 and
+  macOS ARM64 acceptance is delegated to hosted PR checks and is not claimed
+  locally. The original C2 head passed all five checks in run `49015693820`;
+  owner review then requested the focused corrections below.
+
+## C2 focused review corrections
+
+- R01 separates in-memory terminal-health checks from identity validation.
+  Ordinary `Write` and `Sync` retain `activeMu` serialization and briefly check
+  health under `storeMu` without path or handle identity calls. Tests instrument
+  active-handle `Stat` and verify normal operations do not invoke it. Rotation,
+  maintenance and destructive namespace boundaries retain identity checks.
+- R02 makes rotation close ownership explicit. Identity mismatch cleanup closes
+  the still-owned active handle once and preserves any close error in the
+  terminal `ErrFailed` cause. `failRotation` no longer clears an arbitrary live
+  handle; already consumed handles are set nil, so `Close` does not double-close
+  them. Tests verify bytes, cleanup count, error causes and independent cached
+  `Close` outcome.
+- R03 passes reservations through every rotation allocation/retry scan and
+  removes redundant full scans. `Open` reuses the verified recovery inventory
+  after cleanup, then checks the saved root and marker identities rather than
+  rescanning the entire store. Allocation validates the current store snapshot
+  at each attempt and initializes root/marker identities when it creates the
+  root.
+- R04 maintenance validates the current store-published active identity under
+  `storeMu` at entry and namespace mutation boundaries. It does not derive a
+  one-time identity snapshot from the active handle for later checks; it also
+  does not depend on active-handle `Stat` for store validation.
+- R05 requires every live reservation to match an observed segment, including
+  path, root, marker, segment, raw, stage, published identities and phase.
+  Missing roots, segments or reserved entries, empty segments, replacements and invalid
+  layouts return errors without adopting or deleting evidence. Valid prepared,
+  streaming, recovering and published states remain live and count toward
+  namespace capacity and sequence allocation. The raw identity is cleared from
+  a reservation only after successful raw unlink, so the final published-only
+  live state is represented accurately.
+- R06 added focused tests for normal-write cost boundaries, terminal handle
+  cleanup, root/marker and archive identities, reservation states and allocation
+  accounting, including rejection of missing stage evidence and unknown
+  reservation phases. Coverage is 90.6% on Linux AMD64; the 90% target is met through
+  behavioral tests. No coverage-only threshold or production dependency was
+  added.
+- Lifecycle regressions now hold `storeMu` as a deterministic filesystem-work
+  barrier after synchronously reserving admission. This preserves C1 single
+  flight, queued rejection, Close drain and progress assertions without using
+  handle `Stat` as the barrier or relying on goroutine scheduling. Focused tests
+  passed under `-race -count=100`; the full race suite passed with three
+  repetitions. Linux reported no skips.
+- The canonical command
+  `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh` passed all six gates inside the mounted Nix 2.34.0
+  runtime with Go 1.26.12 and `GOTOOLCHAIN=local`. It used a temporary Git
+  safe-directory file for `/repo` and forwarded current session proxy settings;
+  TLS verification remained enabled. Coverage was 90.6%, lint reported 0
+  issues, native and Windows vulnerability scans found none, 14 Markdown files
+  had 0 lint errors, and local links had 88 OK, 0 errors and 13 excluded.
+- Local execution was Linux AMD64 only. All five hosted checks must pass on the
+  corrected PR head before C2 owner acceptance. C2 retains full filesystem
+  serialization; C3 and C4 remain unimplemented.
 
 ## Release status
 

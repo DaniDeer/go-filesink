@@ -195,8 +195,8 @@ func TestConcurrentCloseWaitsForWrite(t *testing.T) {
 		writeDone <- err
 	}()
 	<-started
-	if sink.mu.TryLock() {
-		sink.mu.Unlock()
+	if sink.activeMu.TryLock() {
+		sink.activeMu.Unlock()
 		t.Error("write did not hold the operation mutex during the file operation")
 	}
 	var closers sync.WaitGroup

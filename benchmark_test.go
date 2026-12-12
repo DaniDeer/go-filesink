@@ -214,9 +214,9 @@ func benchmarkContention(b *testing.B, record []byte) {
 	b.SetBytes(int64(len(record)))
 	for b.Loop() {
 		b.StopTimer()
-		sink := benchmarkOpen(b, Config{Filename: path, Gzip: true})
 		root := archiveDir(path)
 		benchmarkOK(b, createArchiveRoot(root, path, os.Mkdir))
+		sink := benchmarkOpen(b, Config{Filename: path, Gzip: true})
 		seedBenchmarkArchive(b, root, 1, size, false)
 		staged := make(chan struct{})
 		proceed := make(chan struct{})
@@ -232,9 +232,11 @@ func benchmarkContention(b *testing.B, record []byte) {
 			return file, err
 		}
 		go func() {
-			sink.mu.Lock()
+			sink.activeMu.Lock()
+			sink.storeMu.Lock()
 			err := sink.maintainArchives(time.Now(), ops)
-			sink.mu.Unlock()
+			sink.storeMu.Unlock()
+			sink.activeMu.Unlock()
 			result <- err
 		}()
 		select {

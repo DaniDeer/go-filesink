@@ -1,30 +1,39 @@
 package filesink
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"sync"
 )
 
 // Sink owns an append handle, admits operations through its lifecycle gate, and
-// serializes filesystem operations through mu. Its zero value is closed. A Sink
-// must not be copied after first use.
+// serializes filesystem operations through activeMu. Its zero value is closed.
+// A Sink must not be copied after first use.
 type Sink struct {
-	mu          sync.Mutex
-	lifeMu      sync.Mutex
-	lifeCond    *sync.Cond
-	lifecycle   lifecycleState
-	inFlight    int
-	maintaining bool
-	closeDone   chan struct{}
-	file        activeFile
-	path        string
-	size        int64
-	maxBytes    int64
-	retention   RetentionPolicy
-	gzip        bool
-	failure     error
-	closeErr    error
+	activeMu     sync.Mutex
+	storeMu      sync.Mutex
+	lifeMu       sync.Mutex
+	lifeCond     *sync.Cond
+	lifecycle    lifecycleState
+	inFlight     int
+	maintaining  bool
+	closeDone    chan struct{}
+	file         activeFile
+	path         string
+	size         int64
+	activeID     fs.FileInfo
+	storeReady   bool
+	archiveRoot  fs.FileInfo
+	markerID     fs.FileInfo
+	lastSequence uint64
+	reservations map[string]*archiveReservation
+	maxBytes     int64
+	retention    RetentionPolicy
+	gzip         bool
+	failure      error
+	closeErr     error
 }
 
 type lifecycleState uint8
@@ -42,11 +51,23 @@ const (
 // file's only writer across all path aliases. On Windows, new files inherit the
 // directory's ACL and the path must resolve through a drive-letter volume.
 func Open(config Config) (*Sink, error) {
-	file, path, size, err := acquire(config, openOSFile)
+	file, path, size, scan, err := acquireWithArchiveScan(config, openOSFile)
 	if err != nil {
 		return nil, err
 	}
-	sink := &Sink{file: file, path: path, size: size, maxBytes: config.MaxBytes, retention: config.Retention, gzip: config.Gzip}
+	activeID, err := checkOpenedFile(path, file, nil)
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if err := verifyArchiveIdentitySnapshot(path, scan); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	sink := &Sink{
+		file: file, path: path, size: size, activeID: activeID,
+		storeReady: true, archiveRoot: scan.root, markerID: scan.marker,
+		lastSequence: scan.last, reservations: make(map[string]*archiveReservation),
+		maxBytes: config.MaxBytes, retention: config.Retention, gzip: config.Gzip,
+	}
 	sink.initLifecycle()
 	return sink, nil
 }
@@ -103,8 +124,8 @@ func (s *Sink) Write(p []byte) (int, error) {
 	}
 	defer s.release(false)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
 
 	if err := s.operationError("write"); err != nil {
 		return 0, err
@@ -113,6 +134,11 @@ func (s *Sink) Write(p []byte) (int, error) {
 		return 0, nil
 	}
 	if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
+		s.storeMu.Lock()
+		defer s.storeMu.Unlock()
+		if err := s.operationErrorLocked("write"); err != nil {
+			return 0, err
+		}
 		if err := s.rotateLocked(filesystemRotation()); err != nil {
 			return 0, err
 		}
@@ -140,8 +166,8 @@ func (s *Sink) Sync() error {
 }
 
 func (s *Sink) syncAdmitted() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
 
 	if err := s.operationError("sync"); err != nil {
 		return err
@@ -179,7 +205,7 @@ func (s *Sink) Close() error {
 	}
 	s.lifeMu.Unlock()
 
-	s.mu.Lock()
+	s.activeMu.Lock()
 	var cleanupErr error
 	if s.file != nil {
 		if err := s.file.Close(); err != nil {
@@ -187,7 +213,7 @@ func (s *Sink) Close() error {
 		}
 		s.file = nil
 	}
-	s.mu.Unlock()
+	s.activeMu.Unlock()
 
 	s.lifeMu.Lock()
 	s.closeErr = cleanupErr
@@ -199,11 +225,50 @@ func (s *Sink) Close() error {
 }
 
 func (s *Sink) operationError(op string) error {
-	if s.failure != nil {
-		return pathError(op, s.path, s.failure)
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	return s.operationErrorLocked(op)
+}
+
+// operationErrorLocked requires activeMu and storeMu. Every filesystem
+// operation takes activeMu first; this is the temporary full-serialization
+// mechanism while archive/store state has its own ownership domain.
+func (s *Sink) operationErrorLocked(op string) error {
+	if err := s.activeHealthErrorLocked(op); err != nil {
+		return err
 	}
 	if s.file == nil {
 		return pathError(op, s.path, fs.ErrClosed)
 	}
 	return nil
+}
+
+func (s *Sink) activeHealthErrorLocked(op string) error {
+	if s.failure != nil {
+		return pathError(op, s.path, s.failure)
+	}
+	return nil
+}
+
+// validatePublishedActiveLocked requires storeMu and validates the current
+// path against the identity published by Open or rotation. It deliberately
+// does not consult the active handle, so store-only checks do not depend on it.
+func (s *Sink) validatePublishedActiveLocked(op string) error {
+	if err := s.activeHealthErrorLocked(op); err != nil {
+		return err
+	}
+	if s.activeID == nil {
+		return s.failActiveLocked(op, invalidArchive(s.path, "published active identity is missing"))
+	}
+	if _, err := verifyIdentity(s.path, s.activeID); err != nil {
+		return s.failActiveLocked(op, err)
+	}
+	return nil
+}
+
+func (s *Sink) failActiveLocked(op string, cause error) error {
+	if s.failure == nil {
+		s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
+	}
+	return pathError(op, s.path, s.failure)
 }

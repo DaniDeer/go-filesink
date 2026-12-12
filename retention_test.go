@@ -18,6 +18,10 @@ func retentionFixture(t *testing.T, policy RetentionPolicy) (*Sink, string, stri
 	t.Helper()
 	dir := testDir(t)
 	active := filepath.Join(dir, "active")
+	root := archiveDir(active)
+	if err := createArchiveRoot(root, active, os.Mkdir); err != nil {
+		t.Fatal(err)
+	}
 	sink, err := Open(Config{Filename: active, Retention: policy})
 	if err != nil {
 		t.Fatal(err)
@@ -28,10 +32,6 @@ func retentionFixture(t *testing.T, policy RetentionPolicy) (*Sink, string, stri
 		}
 	})
 	if _, err := sink.Write([]byte("active bytes")); err != nil {
-		t.Fatal(err)
-	}
-	root := archiveDir(active)
-	if err := createArchiveRoot(root, active, os.Mkdir); err != nil {
 		t.Fatal(err)
 	}
 	return sink, dir, root

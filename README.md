@@ -15,17 +15,20 @@ and provide appropriate inherited ACLs.
 The lifecycle gate admits operations only while the sink is open, tracks
 in-flight calls, makes `Maintain` single-flight, and makes `Close` wait for
 admitted work before releasing the active handle. The zero-value sink remains
-closed, and a closed instance is never reopened. Filesystem work still
-serializes through one operation mutex, so a synchronous `Maintain` can delay
-writes until recovery, compression, and retention finish.
+closed, and a closed instance is never reopened. C2 separates active-file and
+archive/store ownership. The active lock still serializes every filesystem
+operation; `Rotate` and `Maintain` also hold the store lock in the documented
+`active -> store` order. A synchronous `Maintain` can therefore delay writes
+until recovery, compression, and retention finish.
 
-The owner has approved a future concurrent-maintenance architecture in which
-long archive streaming and recovery comparison can proceed outside both
-operation locks after identities are reserved. C2–C6 of that target remain
-unimplemented; no store lock, reservation protocol, or concurrent archive work
-is active. The current behavior retains Alternative A's full filesystem
-serialization. See the [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md)
-for the approved target and its acceptance boundary.
+The store lock owns active-file identity and terminal health, archive-root and
+marker identities, sequence allocation, and live transformation reservations.
+Scans recognize matching live reservations. C2 retains full operation
+serialization and does not permit a concurrent scan during a transform. C3–C6
+remain unimplemented; C4 is the later milestone that may release operation
+locks during reserved streaming. See the
+[concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md) for the
+implemented boundary and future acceptance requirements.
 
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
 call `Rotate` explicitly. A write larger than the threshold can occupy an

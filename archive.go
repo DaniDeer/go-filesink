@@ -43,8 +43,29 @@ type archiveScan struct {
 	last     uint64
 	empty    []archiveEntry
 	alias    archiveEntry
+	live     []archiveEntry
 	archives []storedArchive
 	pending  []compressionSegment
+}
+
+type reservationPhase uint8
+
+const (
+	reservationPreparing reservationPhase = iota + 1
+	reservationStreaming
+	reservationPublished
+	reservationRecovering
+)
+
+// archiveReservation captures the identities and phase owned by one live
+// transformation. It is protected by Sink.storeMu and is not persisted.
+type archiveReservation struct {
+	root, marker fs.FileInfo
+	segment      archiveEntry
+	raw          fs.FileInfo
+	stage        fs.FileInfo
+	published    fs.FileInfo
+	phase        reservationPhase
 }
 
 func archiveDir(path string) string {
@@ -60,10 +81,17 @@ func invalidArchive(path, reason string) error {
 }
 
 func scanArchives(active string, original fs.FileInfo, recovering bool) (archiveScan, error) {
+	return scanArchivesWithReservations(active, original, recovering, nil)
+}
+
+func scanArchivesWithReservations(active string, original fs.FileInfo, recovering bool, reservations map[string]*archiveReservation) (archiveScan, error) {
 	var scan archiveScan
 	root := archiveDir(active)
 	info, err := entryIdentity(root, fs.ModeDir)
 	if errors.Is(err, fs.ErrNotExist) {
+		if len(reservations) != 0 {
+			return scan, invalidArchive(root, "archive root is missing while live reservations exist")
+		}
 		return scan, nil
 	}
 	if recovering && archivePathLengthError(err) {
@@ -96,6 +124,7 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 		{marker.Size(), marker.ModTime().UnixNano()}: {marker},
 	}
 	sequences := make(map[uint64]bool)
+	observedReservations := make(map[string]bool, len(reservations))
 	for _, entry := range entries {
 		sequence, stamp, ok := segmentIdentity(entry.Name())
 		if !ok {
@@ -111,19 +140,33 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 		if err != nil {
 			return scan, err
 		}
+		reservation := reservations[dir]
+		if reservation != nil {
+			observedReservations[dir] = true
+		}
 		files, err := scanSegment(dir)
 		if err != nil {
 			return scan, err
 		}
 		if len(files) == 0 {
+			if reservation != nil {
+				return scan, invalidArchive(dir, "reserved segment is unexpectedly empty")
+			}
 			scan.empty = append(scan.empty, archiveEntry{dir, dirInfo})
 			continue
 		}
-		if len(files) > 1 {
+		live := reservation != nil
+		if live && !reservation.matches(scan.root, scan.marker, archiveEntry{dir, dirInfo}, files) {
+			return scan, invalidArchive(dir, "live reservation identities or phase do not match archive state")
+		}
+		if len(files) > 1 && !live {
 			scan.pending = append(scan.pending, compressionSegment{
 				dir: archiveEntry{dir, dirInfo},
 				raw: files[rawArchive], stage: files[gzipStage], published: files[gzipArchive],
 			})
+		}
+		if live {
+			scan.live = append(scan.live, archiveEntry{dir, dirInfo})
 		}
 		for _, name := range []string{rawArchive, gzipArchive, gzipStage} {
 			info := files[name]
@@ -148,7 +191,7 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 				}
 			}
 			identities[key] = append(identities[key], info)
-			if len(files) == 1 {
+			if len(files) == 1 && !live {
 				scan.archives = append(scan.archives, storedArchive{
 					dir:   archiveEntry{dir, dirInfo},
 					file:  archiveEntry{file, info},
@@ -157,7 +200,52 @@ func scanArchives(active string, original fs.FileInfo, recovering bool) (archive
 			}
 		}
 	}
+	for dir, reservation := range reservations {
+		if reservation == nil {
+			return scan, invalidArchive(dir, "live reservation is missing")
+		}
+		if !observedReservations[dir] {
+			return scan, invalidArchive(dir, "reserved segment is missing from archive inventory")
+		}
+	}
 	return scan, nil
+}
+
+func (r *archiveReservation) matches(root, marker fs.FileInfo, segment archiveEntry, files map[string]fs.FileInfo) bool {
+	if r == nil || r.root == nil || r.marker == nil || r.segment.info == nil || r.phase == 0 ||
+		filepath.Clean(r.segment.path) != filepath.Clean(segment.path) ||
+		!os.SameFile(r.root, root) || !os.SameFile(r.marker, marker) ||
+		!os.SameFile(r.segment.info, segment.info) {
+		return false
+	}
+	for _, entry := range []struct {
+		name string
+		want fs.FileInfo
+	}{{rawArchive, r.raw}, {gzipStage, r.stage}, {gzipArchive, r.published}} {
+		got := files[entry.name]
+		if entry.want == nil || got == nil {
+			if entry.want != nil || got != nil {
+				return false
+			}
+			continue
+		}
+		if !os.SameFile(entry.want, got) {
+			return false
+		}
+	}
+	switch r.phase {
+	case reservationPreparing:
+		return r.raw != nil && r.stage == nil && r.published == nil
+	case reservationStreaming:
+		return r.raw != nil && r.stage != nil && r.published == nil
+	case reservationPublished:
+		return r.published != nil && (r.stage == nil || (r.raw != nil && os.SameFile(r.stage, r.published))) &&
+			(r.raw != nil || r.stage == nil)
+	case reservationRecovering:
+		return r.raw != nil || (r.published != nil && r.stage == nil)
+	default:
+		return false
+	}
 }
 
 func scanSegment(dir string) (map[string]fs.FileInfo, error) {
@@ -270,27 +358,59 @@ func readMarker(root string, expected []byte) (fs.FileInfo, error) {
 	return before, nil
 }
 
-func recoverArchives(active string, original fs.FileInfo) error {
+func recoverArchives(active string, original fs.FileInfo) (archiveScan, error) {
 	scan, err := scanArchives(active, original, true)
 	if err != nil {
-		return err
+		return scan, err
 	}
 	if scan.alias.info != nil {
 		raw := filepath.Join(scan.alias.path, rawArchive)
 		if _, err := verifyIdentity(active, original); err != nil {
-			return err
+			return scan, err
 		}
 		if err := removeVerified(raw, original, os.Remove); err != nil {
-			return err
+			return scan, err
 		}
 		scan.empty = append(scan.empty, scan.alias)
 	}
 	for _, entry := range scan.empty {
 		if err := removeVerified(entry.path, entry.info, os.Remove); err != nil {
-			return err
+			return scan, err
 		}
 	}
-	return nil
+	// The verified scan remains a valid identity snapshot after only the
+	// verified empty/active-alias segments have been removed. Recompute the
+	// sequence from surviving entries so Open need not rescan the full store.
+	scan.last = 0
+	for _, archive := range scan.archives {
+		if scan.alias.info != nil && os.SameFile(archive.dir.info, scan.alias.info) {
+			continue
+		}
+		if sequence, _, ok := segmentIdentity(filepath.Base(archive.dir.path)); ok {
+			scan.last = max(scan.last, sequence)
+		}
+	}
+	for _, pending := range scan.pending {
+		if sequence, _, ok := segmentIdentity(filepath.Base(pending.dir.path)); ok {
+			scan.last = max(scan.last, sequence)
+		}
+	}
+	return scan, nil
+}
+
+func verifyArchiveIdentitySnapshot(active string, scan archiveScan) error {
+	if scan.root == nil {
+		return nil
+	}
+	root := archiveDir(active)
+	if _, err := verifyIdentity(root, scan.root); err != nil {
+		return err
+	}
+	if scan.marker == nil {
+		return invalidArchive(filepath.Join(root, archiveMarker), "ownership marker identity is missing")
+	}
+	_, err := verifyIdentity(filepath.Join(root, archiveMarker), scan.marker)
+	return err
 }
 
 func removeVerified(path string, expected fs.FileInfo, remove func(string) error) error {

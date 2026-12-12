@@ -13,10 +13,11 @@ import (
 )
 
 type compressionSegment struct {
-	dir       archiveEntry
-	raw       fs.FileInfo
-	stage     fs.FileInfo
-	published fs.FileInfo
+	dir         archiveEntry
+	raw         fs.FileInfo
+	stage       fs.FileInfo
+	published   fs.FileInfo
+	reservation *archiveReservation
 }
 
 type compressionOps struct {
@@ -39,11 +40,17 @@ func filesystemCompression() compressionOps {
 	}
 }
 
+// prepareArchives runs with activeMu then storeMu held. C2 keeps these locks
+// through streaming; its reservations define the ownership handoff for C4.
 func (s *Sink) prepareArchives(active fs.FileInfo, scan archiveScan, checkStore func() error, ops compressionOps) (archiveScan, error) {
 	for _, segment := range scan.pending {
+		reservation := s.reserveTransformationLocked(scan, segment, reservationRecovering)
+		segment.reservation = reservation
 		if err := segment.reconcile(checkStore, ops); err != nil {
+			s.releaseTransformationLocked(segment.dir.path, reservation)
 			return scan, pathError("recover gzip", segment.dir.path, err)
 		}
+		s.releaseTransformationLocked(segment.dir.path, reservation)
 	}
 	var err error
 	if len(scan.pending) != 0 {
@@ -60,9 +67,13 @@ func (s *Sink) prepareArchives(active fs.FileInfo, scan archiveScan, checkStore 
 				continue
 			}
 			segment := compressionSegment{dir: archive.dir, raw: archive.file.info}
+			reservation := s.reserveTransformationLocked(scan, segment, reservationPreparing)
+			segment.reservation = reservation
 			if err := segment.compress(checkStore, ops); err != nil {
+				s.releaseTransformationLocked(segment.dir.path, reservation)
 				return scan, pathError("compress", archive.file.path, err)
 			}
+			s.releaseTransformationLocked(segment.dir.path, reservation)
 			converted = true
 		}
 	}
@@ -70,6 +81,25 @@ func (s *Sink) prepareArchives(active fs.FileInfo, scan archiveScan, checkStore 
 		return s.rescanCompletedArchives(active)
 	}
 	return scan, nil
+}
+
+func (s *Sink) reserveTransformationLocked(scan archiveScan, segment compressionSegment, phase reservationPhase) *archiveReservation {
+	if s.reservations == nil {
+		s.reservations = make(map[string]*archiveReservation)
+	}
+	reservation := &archiveReservation{
+		root: scan.root, marker: scan.marker, segment: segment.dir,
+		raw: segment.raw, stage: segment.stage, published: segment.published,
+		phase: phase,
+	}
+	s.reservations[segment.dir.path] = reservation
+	return reservation
+}
+
+func (s *Sink) releaseTransformationLocked(path string, reservation *archiveReservation) {
+	if s.reservations[path] == reservation {
+		delete(s.reservations, path)
+	}
 }
 
 func (s *Sink) rescanCompletedArchives(active fs.FileInfo) (archiveScan, error) {
@@ -143,6 +173,7 @@ func (s compressionSegment) compress(checkStore func() error, ops compressionOps
 	if err != nil {
 		return errors.Join(err, stage.Close(), raw.Close())
 	}
+	s.setReservationStage(identity, reservationStreaming)
 
 	writeErr := writeCompressedArchive(raw, stage, s.raw.Size(), ops)
 	// Writes update stage metadata. Keep the original identity check and
@@ -151,6 +182,7 @@ func (s compressionSegment) compress(checkStore func() error, ops compressionOps
 	if err != nil {
 		return errors.Join(writeErr, err)
 	}
+	s.setReservationStage(s.stage, reservationStreaming)
 	if writeErr != nil {
 		return errors.Join(writeErr, s.removeStage(checkStore, ops))
 	}
@@ -162,7 +194,18 @@ func (s compressionSegment) compress(checkStore func() error, ops compressionOps
 		return err
 	}
 	s.published = s.stage
+	if s.reservation != nil {
+		s.reservation.published = s.published
+		s.reservation.phase = reservationPublished
+	}
 	return s.finishPublication(checkStore, ops)
+}
+
+func (s compressionSegment) setReservationStage(identity fs.FileInfo, phase reservationPhase) {
+	if s.reservation != nil {
+		s.reservation.stage = identity
+		s.reservation.phase = phase
+	}
 }
 
 func writeCompressedArchive(raw io.ReadCloser, stage activeFile, size int64, ops compressionOps) error {
@@ -203,7 +246,18 @@ func (s compressionSegment) removeStage(checkStore func() error, ops compression
 	if err := s.verify(checkStore); err != nil {
 		return err
 	}
-	return removeVerified(s.path(gzipStage), s.stage, ops.remove)
+	if err := removeVerified(s.path(gzipStage), s.stage, ops.remove); err != nil {
+		return err
+	}
+	if s.reservation != nil {
+		s.reservation.stage = nil
+		if s.reservation.published != nil {
+			s.reservation.phase = reservationPublished
+		} else if s.reservation.phase != reservationRecovering {
+			s.reservation.phase = reservationPreparing
+		}
+	}
+	return nil
 }
 
 func (s compressionSegment) finishPublication(checkStore func() error, ops compressionOps) error {
@@ -216,7 +270,13 @@ func (s compressionSegment) finishPublication(checkStore func() error, ops compr
 	if err := s.verify(checkStore); err != nil {
 		return err
 	}
-	return removeVerified(s.path(rawArchive), s.raw, ops.remove)
+	if err := removeVerified(s.path(rawArchive), s.raw, ops.remove); err != nil {
+		return err
+	}
+	if s.reservation != nil {
+		s.reservation.raw = nil
+	}
+	return nil
 }
 
 func compareGzip(raw, compressed io.Reader, size int64) error {
