@@ -262,6 +262,8 @@ repository, but separate owner approval is required for release publication.
   is the accepted `ba0a818814c5106aa296293413cf0b428180fdbc`. Merged-main
   workflow `49027575153` passed all five checks. C4 branch
   `gfs-c4-concurrent-maintenance` is based on that verified main revision.
+  Local implementation commit is `5ed34f9822b851e3077efa11400201a2f11d5506`,
+  tree `8935095046d0cb33e211ddc26d9ce3827d1e19d1`.
 - C4 changes maintenance to use store-only identity, setup and commit phases.
   Long compression and published-gzip comparison run without `activeMu` or
   `storeMu` after registering a live reservation and opening verified handles.
@@ -296,4 +298,4 @@ repository, but separate owner approval is required for release publication.
   shutdown, continuous-quota or power-loss claim. C5 native/resource
   acceptance and C6 characterization remain outstanding. Local execution is
   Linux AMD64 only; Windows AMD64, Linux ARM64 and macOS ARM64 require hosted
-  validation. The final commit and hosted checks are pending.
+  validation. Hosted C4 checks are pending.
