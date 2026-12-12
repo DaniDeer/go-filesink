@@ -178,7 +178,8 @@ measurements were rerun as C0 tests.
   live state is represented accurately.
 - R06 added focused tests for normal-write cost boundaries, terminal handle
   cleanup, root/marker and archive identities, reservation states and allocation
-  accounting. Coverage is 90.3% on Linux AMD64; the 90% target is met through
+  accounting, including rejection of unknown reservation phases. Coverage is
+  90.4% on Linux AMD64; the 90% target is met through
   behavioral tests. No coverage-only threshold or production dependency was
   added.
 - Lifecycle regressions now hold `storeMu` as a deterministic filesystem-work
@@ -192,7 +193,7 @@ measurements were rerun as C0 tests.
   ./scripts/verify-all.sh` passed all six gates inside the mounted Nix 2.34.0
   runtime with Go 1.26.12 and `GOTOOLCHAIN=local`. It used a temporary Git
   safe-directory file for `/repo` and forwarded current session proxy settings;
-  TLS verification remained enabled. Coverage was 90.3%, lint reported 0
+  TLS verification remained enabled. Coverage was 90.4%, lint reported 0
   issues, native and Windows vulnerability scans found none, 14 Markdown files
   had 0 lint errors, and local links had 88 OK, 0 errors and 13 excluded.
 - Local execution was Linux AMD64 only. All five hosted checks must pass on the

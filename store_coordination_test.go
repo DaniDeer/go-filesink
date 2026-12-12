@@ -543,6 +543,23 @@ func TestReservationScanAcceptsOwnedPhases(t *testing.T) {
 	}
 }
 
+func TestReservationScanRejectsUnknownPhaseAndPreservesEvidence(t *testing.T) {
+	active, sink, _, segment, reservations := newReservationFixture(t, map[string]string{
+		rawArchive: "raw payload",
+	}, reservationPreparing)
+	defer func() {
+		if err := sink.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	reservations[segment].phase = reservationPhase(255)
+
+	if _, err := scanArchivesWithReservations(active, sink.activeID, true, reservations); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("scan with unknown reservation phase = %v, want invalid archive error", err)
+	}
+	assertContents(t, segment, rawArchive, "raw payload")
+}
+
 func TestCompressionReservationTracksPublishedOnlyTransition(t *testing.T) {
 	active, sink, _, segment, reservations := newReservationFixture(t, map[string]string{
 		rawArchive: "raw payload", gzipStage: "published gzip",
