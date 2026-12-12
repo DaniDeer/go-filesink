@@ -53,22 +53,28 @@ func openOSFile(path string, flags int, mode fs.FileMode) (activeFile, error) {
 }
 
 func acquire(config Config, open func(string, int, fs.FileMode) (activeFile, error)) (activeFile, string, int64, error) {
+	file, path, size, _, err := acquireWithArchiveScan(config, open)
+	return file, path, size, err
+}
+
+func acquireWithArchiveScan(config Config, open func(string, int, fs.FileMode) (activeFile, error)) (activeFile, string, int64, archiveScan, error) {
 	if err := validateConfig(config); err != nil {
-		return nil, "", 0, pathError("open", config.Filename, err)
+		return nil, "", 0, archiveScan{}, pathError("open", config.Filename, err)
 	}
 	path, err := resolveFilename(config.Filename)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, archiveScan{}, err
 	}
 	before, err := activeIdentity(path)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, archiveScan{}, err
 	}
-	if err := recoverArchives(path, before); err != nil {
-		return nil, "", 0, err
+	scan, err := recoverArchives(path, before)
+	if err != nil {
+		return nil, "", 0, archiveScan{}, err
 	}
 	file, size, err := openActive(path, before, open)
-	return file, path, size, err
+	return file, path, size, scan, err
 }
 
 func activeIdentity(path string) (fs.FileInfo, error) {

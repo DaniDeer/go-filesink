@@ -51,7 +51,7 @@ const (
 // file's only writer across all path aliases. On Windows, new files inherit the
 // directory's ACL and the path must resolve through a drive-letter volume.
 func Open(config Config) (*Sink, error) {
-	file, path, size, err := acquire(config, openOSFile)
+	file, path, size, scan, err := acquireWithArchiveScan(config, openOSFile)
 	if err != nil {
 		return nil, err
 	}
@@ -59,8 +59,7 @@ func Open(config Config) (*Sink, error) {
 	if err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	scan, err := scanArchives(path, activeID, true)
-	if err != nil {
+	if err := verifyArchiveIdentitySnapshot(path, scan); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
 	sink := &Sink{
@@ -235,16 +234,34 @@ func (s *Sink) operationError(op string) error {
 // operation takes activeMu first; this is the temporary full-serialization
 // mechanism while archive/store state has its own ownership domain.
 func (s *Sink) operationErrorLocked(op string) error {
-	if s.failure != nil {
-		return pathError(op, s.path, s.failure)
+	if err := s.activeHealthErrorLocked(op); err != nil {
+		return err
 	}
 	if s.file == nil {
 		return pathError(op, s.path, fs.ErrClosed)
 	}
-	if s.activeID != nil {
-		if _, err := checkOpenedFile(s.path, s.file, s.activeID); err != nil {
-			return s.failActiveLocked(op, err)
-		}
+	return nil
+}
+
+func (s *Sink) activeHealthErrorLocked(op string) error {
+	if s.failure != nil {
+		return pathError(op, s.path, s.failure)
+	}
+	return nil
+}
+
+// validatePublishedActiveLocked requires storeMu and validates the current
+// path against the identity published by Open or rotation. It deliberately
+// does not consult the active handle, so store-only checks do not depend on it.
+func (s *Sink) validatePublishedActiveLocked(op string) error {
+	if err := s.activeHealthErrorLocked(op); err != nil {
+		return err
+	}
+	if s.activeID == nil {
+		return s.failActiveLocked(op, invalidArchive(s.path, "published active identity is missing"))
+	}
+	if _, err := verifyIdentity(s.path, s.activeID); err != nil {
+		return s.failActiveLocked(op, err)
 	}
 	return nil
 }

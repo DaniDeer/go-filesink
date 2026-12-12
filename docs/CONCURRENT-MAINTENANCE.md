@@ -129,7 +129,7 @@ sequenceDiagram
 
 ### Lock order and remaining contention
 
-The lifecycle gate is released before either operation lock is acquired. Every admitted filesystem operation serializes on `activeMu`; when both domains are needed, code then acquires `storeMu`. `Write` and `Sync` take `storeMu` for terminal-health and active-identity validation, then perform the file operation under `activeMu`. `Rotate` and `Maintain` retain `storeMu` across their full namespace transaction. `Close` drains admission and takes only `activeMu` for handle cleanup. No code acquires `activeMu` while holding `storeMu`.
+The lifecycle gate is released before either operation lock is acquired. Every admitted filesystem operation serializes on `activeMu`; when both domains are needed, code then acquires `storeMu`. Ordinary `Write` and `Sync` take `storeMu` only for an in-memory terminal-health check, then perform the file operation under `activeMu`; they do not add filesystem identity calls to the normal path. Identity validation remains at Open, rotation, maintenance entry and relevant namespace mutation boundaries. Maintenance checks the currently published active identity under `storeMu`, rather than retaining a one-time handle-derived snapshot. `Rotate` and `Maintain` retain `storeMu` across their full namespace transaction. `Close` drains admission and takes only `activeMu` for handle cleanup. No code acquires `activeMu` while holding `storeMu`.
 
 This is the C2 interim serialization mechanism; it does not add a third operation mutex. It intentionally retains the existing observable behavior that a long compression or recovery comparison blocks `Write`, `Sync`, `Rotate`, and `Close` after admitted work drains. Reservations are registered and validated under `storeMu`, but no competing archive scan runs while maintenance holds the store lock. C2 makes no progress, fairness, syscall-latency, cancellation, or shutdown-time promise.
 
@@ -141,10 +141,10 @@ C4 acceptance will measure progress during reserved streaming and residual conte
 
 In C2 the reservation is not used to release `storeMu`: both operation locks remain held through streaming. The reservation records ownership and prepares a validated handoff for a later milestone. The finite initial transformation work set and final-inventory retention transaction are C3 requirements, not claimed as C2 behavior.
 
-Scans under `storeMu` classify an entry as one of:
+Scans under `storeMu` validate that every in-memory reservation matches an observed recognized segment, then classify an entry as one of:
 
 1. A verified completed archive: one recognized raw or gzip file with a valid segment identity and no conflicting state.
-2. A live transformation/recovery reservation: the exact root, marker, segment, file identities and phase match the in-memory reservation. It is not an abandoned persisted state or a completed retention candidate. Its namespace entry still counts against capacity and sequence allocation.
+2. A live transformation/recovery reservation: the exact root, marker, segment path and identity, file identities and phase match the in-memory reservation. Missing roots or segments, empty reserved segments, identity replacements, invalid phases, and reservations absent from the inventory are errors that preserve remaining evidence. A valid live reservation is not an abandoned persisted state or a completed retention candidate. Its namespace entry still counts against capacity and sequence allocation.
 3. A live rotation: rotation keeps `storeMu` across the full active-path replacement transaction. Other scans cannot observe its intermediate names. No rotation reservation is needed while that transaction remains indivisible under `storeMu`.
 4. A recognized persisted interrupted compression state: it matches a documented raw/stage/gzip combination below and has no live reservation. `Maintain` may recover it after revalidating all identities.
 5. Unknown or ambiguous state: names, types, identities, or combinations do not match these cases. Preserve it and return an error; never adopt or delete it.

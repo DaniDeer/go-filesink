@@ -128,9 +128,10 @@ measurements were rerun as C0 tests.
   mounted implementation checkout `/repo`; Nix 2.34.0, Go 1.26.12
   linux/amd64, `GOTOOLCHAIN=local`. `flake.lock` SHA-256 remained
   `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-- Focused lifecycle, active/store identity, reservation classification and
-  release tests passed with `go test -race -count=100` (14 tests). The full
-  suite passed with `go test -race -count=3 ./...`; Linux reported no skips.
+- At the initial C2 checkpoint, focused lifecycle, active/store identity,
+  reservation classification and release tests passed with
+  `go test -race -count=100` (14 tests). The full suite passed with
+  `go test -race -count=3 ./...`; Linux reported no skips.
 - `nix develop --no-update-lock-file path:/repo# --command
   ./scripts/verify-all.sh` passed all six gates: infrastructure and locked flake
   checks, Go formatting/imports, module/build/vet/windows-vet/lint, race tests
@@ -140,8 +141,63 @@ measurements were rerun as C0 tests.
   lint reported 0 issues; vulnerability scans reported no findings; 14 Markdown
   files linted with 0 errors; local links had 88 OK, 0 errors and 13 excluded.
 - Validation ran on Linux AMD64 only. Native Windows AMD64, Linux ARM64 and
-  macOS ARM64 acceptance is delegated to the hosted PR checks and is not claimed
-  locally. The C2 PR checks and owner review remain pending.
+  macOS ARM64 acceptance is delegated to hosted PR checks and is not claimed
+  locally. The original C2 head passed all five checks in run `49015693820`;
+  owner review then requested the focused corrections below.
+
+## C2 focused review corrections
+
+- R01 separates in-memory terminal-health checks from identity validation.
+  Ordinary `Write` and `Sync` retain `activeMu` serialization and briefly check
+  health under `storeMu` without path or handle identity calls. Tests instrument
+  active-handle `Stat` and verify normal operations do not invoke it. Rotation,
+  maintenance and destructive namespace boundaries retain identity checks.
+- R02 makes rotation close ownership explicit. Identity mismatch cleanup closes
+  the still-owned active handle once and preserves any close error in the
+  terminal `ErrFailed` cause. `failRotation` no longer clears an arbitrary live
+  handle; already consumed handles are set nil, so `Close` does not double-close
+  them. Tests verify bytes, cleanup count, error causes and independent cached
+  `Close` outcome.
+- R03 passes reservations through every rotation allocation/retry scan and
+  removes redundant full scans. `Open` reuses the verified recovery inventory
+  after cleanup, then checks the saved root and marker identities rather than
+  rescanning the entire store. Allocation validates the current store snapshot
+  at each attempt and initializes root/marker identities when it creates the
+  root.
+- R04 maintenance validates the current store-published active identity under
+  `storeMu` at entry and namespace mutation boundaries. It does not derive a
+  one-time identity snapshot from the active handle for later checks; it also
+  does not depend on active-handle `Stat` for store validation.
+- R05 requires every live reservation to match an observed segment, including
+  path, root, marker, segment, raw, stage, published identities and phase.
+  Missing roots or segments, empty reserved segments, replacements and invalid
+  layouts return errors without adopting or deleting evidence. Valid prepared,
+  streaming, recovering and published states remain live and count toward
+  namespace capacity and sequence allocation. The raw identity is cleared from
+  a reservation only after successful raw unlink, so the final published-only
+  live state is represented accurately.
+- R06 added focused tests for normal-write cost boundaries, terminal handle
+  cleanup, root/marker and archive identities, reservation states and allocation
+  accounting. Coverage is 90.3% on Linux AMD64; the 90% target is met through
+  behavioral tests. No coverage-only threshold or production dependency was
+  added.
+- Lifecycle regressions now hold `storeMu` as a deterministic filesystem-work
+  barrier after synchronously reserving admission. This preserves C1 single
+  flight, queued rejection, Close drain and progress assertions without using
+  handle `Stat` as the barrier or relying on goroutine scheduling. Focused tests
+  passed under `-race -count=100`; the full race suite passed with three
+  repetitions. Linux reported no skips.
+- The canonical command
+  `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh` passed all six gates inside the mounted Nix 2.34.0
+  runtime with Go 1.26.12 and `GOTOOLCHAIN=local`. It used a temporary Git
+  safe-directory file for `/repo` and forwarded current session proxy settings;
+  TLS verification remained enabled. Coverage was 90.3%, lint reported 0
+  issues, native and Windows vulnerability scans found none, 14 Markdown files
+  had 0 lint errors, and local links had 88 OK, 0 errors and 13 excluded.
+- Local execution was Linux AMD64 only. All five hosted checks must pass on the
+  corrected PR head before C2 owner acceptance. C2 retains full filesystem
+  serialization; C3 and C4 remain unimplemented.
 
 ## Release status
 

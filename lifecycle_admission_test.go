@@ -163,23 +163,21 @@ func TestCloseWaitsForAdmittedOperationQueuedOnOperationMutex(t *testing.T) {
 func TestMaintainCallersProgressWhenSingleFlightSlotBecomesAvailable(t *testing.T) {
 	fixture := newLifecycleFixture(t)
 	waits := observeLifecycleWaits(fixture.sink)
-	statStarted := make(chan struct{})
-	releaseStat := make(chan struct{})
+	fixture.sink.storeMu.Lock()
+	storeLocked := true
 	var releaseOnce sync.Once
-	finishStat := func() { releaseOnce.Do(func() { close(releaseStat) }) }
+	finishStore := func() {
+		releaseOnce.Do(func() {
+			if storeLocked {
+				storeLocked = false
+				fixture.sink.storeMu.Unlock()
+			}
+		})
+	}
 	t.Cleanup(func() {
-		finishStat()
+		finishStore()
 		_ = fixture.sink.Close()
 	})
-	var statCalls atomic.Int32
-	fixture.handle.stat = func() (fs.FileInfo, error) {
-		fixture.stats.Add(1)
-		if statCalls.Add(1) == 1 {
-			close(statStarted)
-			<-releaseStat
-		}
-		return fixture.file.Stat()
-	}
 
 	type maintainResult struct {
 		name string
@@ -195,8 +193,10 @@ func TestMaintainCallersProgressWhenSingleFlightSlotBecomesAvailable(t *testing.
 			results <- maintainResult{name, fixture.sink.Maintain()}
 		}()
 	}
-	launch("first", nil)
-	awaitSignal(t, statStarted)
+	if err := fixture.sink.admit("maintain", true); err != nil {
+		t.Fatalf("test Maintain admission = %v", err)
+	}
+	go func() { results <- maintainResult{"first", fixture.sink.maintainAdmitted()} }()
 	launch("second", started)
 	launch("third", started)
 	for range 2 {
@@ -205,7 +205,7 @@ func TestMaintainCallersProgressWhenSingleFlightSlotBecomesAvailable(t *testing.
 	for range 2 {
 		awaitSignal(t, waits)
 	}
-	finishStat()
+	finishStore()
 	seen := make(map[string]bool)
 	for range 3 {
 		result := awaitValue(t, results)
@@ -214,45 +214,42 @@ func TestMaintainCallersProgressWhenSingleFlightSlotBecomesAvailable(t *testing.
 		}
 		seen[result.name] = true
 	}
-	if len(seen) != 3 || statCalls.Load() != 6 {
-		t.Fatalf("completed Maintains = %v, active-file stats = %d; want three calls each checking active identity and opening maintenance", seen, statCalls.Load())
+	if len(seen) != 3 {
+		t.Fatalf("completed Maintains = %v, want all three calls", seen)
 	}
 	if err := fixture.sink.Close(); err != nil {
 		t.Fatalf("Close = %v", err)
-	}
-	if got := fixture.stats.Load(); got != 6 {
-		t.Fatalf("active-file stat calls = %d, want six", got)
 	}
 }
 
 func TestCloseRejectsMultipleMaintainCallersQueuedBehindBlockedMaintenance(t *testing.T) {
 	fixture := newLifecycleFixture(t)
 	waits := observeLifecycleWaits(fixture.sink)
-	statStarted := make(chan struct{})
-	releaseStat := make(chan struct{})
+	fixture.sink.storeMu.Lock()
+	storeLocked := true
 	var releaseOnce sync.Once
-	finishStat := func() { releaseOnce.Do(func() { close(releaseStat) }) }
+	finishStore := func() {
+		releaseOnce.Do(func() {
+			if storeLocked {
+				storeLocked = false
+				fixture.sink.storeMu.Unlock()
+			}
+		})
+	}
 	t.Cleanup(func() {
-		finishStat()
+		finishStore()
 		_ = fixture.sink.Close()
 	})
-	var statCalls atomic.Int32
-	fixture.handle.stat = func() (fs.FileInfo, error) {
-		fixture.stats.Add(1)
-		if statCalls.Add(1) == 1 {
-			close(statStarted)
-			<-releaseStat
-		}
-		return fixture.file.Stat()
-	}
 	type maintainResult struct {
 		name string
 		err  error
 	}
 	results := make(chan maintainResult, 3)
 	started := make(chan string, 2)
-	go func() { results <- maintainResult{"first", fixture.sink.Maintain()} }()
-	awaitSignal(t, statStarted)
+	if err := fixture.sink.admit("maintain", true); err != nil {
+		t.Fatalf("test Maintain admission = %v", err)
+	}
+	go func() { results <- maintainResult{"first", fixture.sink.maintainAdmitted()} }()
 	for _, name := range []string{"second", "third"} {
 		go func(name string) {
 			started <- name
@@ -274,19 +271,16 @@ func TestCloseRejectsMultipleMaintainCallersQueuedBehindBlockedMaintenance(t *te
 			t.Fatalf("queued Maintain %s = %v, want fs.ErrClosed", result.name, result.err)
 		}
 	}
-	if got := statCalls.Load(); got != 1 {
-		t.Fatalf("active-file stats while first Maintain blocked = %d, want one", got)
+	if fixture.closes.Load() != 0 {
+		t.Fatalf("active handle closed while admitted Maintain is blocked = %d, want zero", fixture.closes.Load())
 	}
-	finishStat()
+	finishStore()
 	first := awaitValue(t, results)
 	if first.name != "first" || first.err != nil {
 		t.Fatalf("admitted Maintain = (%s, %v)", first.name, first.err)
 	}
 	if err := awaitValue(t, closeDone); err != nil {
 		t.Fatalf("Close = %v", err)
-	}
-	if got := statCalls.Load(); got != 2 {
-		t.Fatalf("active-file stats after close = %d, want the admitted call's two identity checks", got)
 	}
 }
 

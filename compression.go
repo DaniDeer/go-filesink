@@ -270,7 +270,13 @@ func (s compressionSegment) finishPublication(checkStore func() error, ops compr
 	if err := s.verify(checkStore); err != nil {
 		return err
 	}
-	return removeVerified(s.path(rawArchive), s.raw, ops.remove)
+	if err := removeVerified(s.path(rawArchive), s.raw, ops.remove); err != nil {
+		return err
+	}
+	if s.reservation != nil {
+		s.reservation.raw = nil
+	}
+	return nil
 }
 
 func compareGzip(raw, compressed io.Reader, size int64) error {

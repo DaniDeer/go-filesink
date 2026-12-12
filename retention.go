@@ -16,6 +16,10 @@ func (s *Sink) Maintain() error {
 	if err := s.admit("maintain", true); err != nil {
 		return err
 	}
+	return s.maintainAdmitted()
+}
+
+func (s *Sink) maintainAdmitted() error {
 	defer s.release(true)
 
 	s.activeMu.Lock()
@@ -39,10 +43,11 @@ func (s *Sink) maintainLocked(now time.Time, remove func(string) error) error {
 
 // maintainArchives requires activeMu followed by storeMu for the complete pass.
 func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
-	active, err := checkOpenedFile(s.path, s.file, nil)
-	if err != nil {
+	if err := s.validatePublishedActiveLocked("maintain"); err != nil {
 		return err
 	}
+	active := s.activeID
+	var err error
 	scan, err := s.scanForMaintenance(active)
 	if err != nil || scan.root == nil {
 		return err
@@ -52,7 +57,7 @@ func (s *Sink) maintainArchives(now time.Time, ops compressionOps) error {
 	root := archiveDir(s.path)
 	rootInfo, marker := scan.root, scan.marker
 	checkStore := func() error {
-		if _, err := verifyIdentity(s.path, active); err != nil {
+		if err := s.validatePublishedActiveLocked("maintain"); err != nil {
 			return err
 		}
 		if _, err := verifyIdentity(root, rootInfo); err != nil {
