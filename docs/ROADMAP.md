@@ -18,6 +18,6 @@ Each phase requires its own approval. GFS-01 is approved with the [recorded qual
 
 ## Recommended next task
 
-Review the [GFS-10 release acceptance record](RELEASE-READINESS.md) and resolve
-the owner-reserved license decision before public distribution. A release
-and [GFS-11 integration](GO-LOGX-HANDOFF.md) require separate owner approval.
+Review the [GFS-10 release acceptance record](RELEASE-READINESS.md) and obtain
+separate owner approval before public distribution. A release and
+[GFS-11 integration](GO-LOGX-HANDOFF.md) require separate owner approval.

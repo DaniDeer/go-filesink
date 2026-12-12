@@ -102,3 +102,7 @@ least 90%. The CI workflow reports coverage without enforcing a numeric threshol
 
 See the [engineering guide](docs/ENGINEERING.md), [approved
 architecture](docs/ARCHITECTURE.md), and [milestone status](docs/STATUS.md).
+
+## License
+
+This project is distributed under the [MIT License](LICENSE).

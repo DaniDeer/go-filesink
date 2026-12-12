@@ -14,11 +14,11 @@ and explicit maintenance for gzip and retention. Its recovery tests cover
 recorded process-interruption boundaries while the OS remains running. The
 [consumer guide](../README.md) explains when to sync, maintain and close.
 
-**Public distribution status — NOT RELEASE READY.** The owner-reserved
-license decision remains open. The repository has no approved distribution
-terms. Technical acceptance supports owner review of this candidate. An
-owner-approved license and separate publication approval remain outstanding.
-See the [license provenance note](PROVENANCE.md).
+**Public distribution status — NOT RELEASE READY.** The owner selected MIT,
+and the complete terms are in the repository-root [LICENSE](../LICENSE).
+The license decision is resolved; separate owner
+approval to publish a release remains outstanding. This licensing change does
+not publish or approve a release. See the [license provenance note](PROVENANCE.md).
 
 ## Source and execution record
 
