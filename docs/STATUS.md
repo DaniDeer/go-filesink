@@ -219,7 +219,9 @@ repository, but separate owner approval is required for release publication.
 
 - Branch: `gfs-c3-finite-maintenance`, based on verified merged main
   `a3def0aefa8e646b53ea69c162fee2ec53700341`. Local implementation acceptance
-  is complete; commit, PR publication and hosted native validation are pending.
+  is complete. [PR #13](https://github.com/DaniDeer/go-filesink/pull/13) is
+  open against `main`; hosted results are required before owner acceptance, and
+  native platform acceptance remains pending.
 - C3 captures one pass clock and a finite work set of verified segment and
   archive identities. Recovery can hand the same identity to compression;
   later inventory entries are never adopted into the transform set. A separate
@@ -249,6 +251,6 @@ repository, but separate owner approval is required for release publication.
   vulnerability scans found no vulnerabilities; 14 Markdown files had zero
   lint errors; local links had 88 OK, zero errors and 13 excluded.
 - Local execution covers Linux AMD64 only. Native Windows AMD64, Linux ARM64
-  and macOS ARM64 validation is pending hosted PR checks. The final C3 head,
-  hosted CI results, exact commit and pull request will be recorded after
-  publication. No C4, C5, C6, GFS-E04 or GFS-11 work is authorized here.
+  and macOS ARM64 validation is pending hosted PR checks. The hosted check
+  statuses on the current PR head must be verified before owner review. No C4,
+  C5, C6, GFS-E04 or GFS-11 work is authorized here.
