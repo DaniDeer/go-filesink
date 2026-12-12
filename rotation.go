@@ -28,6 +28,11 @@ func filesystemRotation() rotationOps {
 // empty active file. On success the archived bytes are no longer writable
 // through the sink. An empty active file is left in place.
 func (s *Sink) Rotate() error {
+	if err := s.admit("rotate", false); err != nil {
+		return err
+	}
+	defer s.release(false)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.operationError("rotate"); err != nil {

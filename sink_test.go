@@ -69,6 +69,7 @@ func TestWriteResults(t *testing.T) {
 				return tc.n, tc.err
 			}}
 			sink := &Sink{file: file, path: "active", size: 7}
+			sink.initLifecycle()
 			if n, err := sink.Write(nil); n != 0 || err != nil {
 				t.Fatalf("empty write = (%d, %v)", n, err)
 			}
@@ -95,6 +96,7 @@ func TestWriteSuffixRetry(t *testing.T) {
 		}
 		return accepted.Write(p)
 	}}}
+	sink.initLifecycle()
 	data := []byte("record")
 	n, err := sink.Write(data)
 	if n != 2 || !errors.Is(err, fs.ErrPermission) {
@@ -123,6 +125,7 @@ func TestSyncAndTerminalClose(t *testing.T) {
 			return closeErr
 		},
 	}}
+	sink.initLifecycle()
 	if n, err := sink.Write([]byte("data")); n != 4 || err != nil || syncs != 0 {
 		t.Fatalf("write = (%d, %v), sync calls = %d", n, err, syncs)
 	}
@@ -185,6 +188,7 @@ func TestConcurrentCloseWaitsForWrite(t *testing.T) {
 			return closeErr
 		},
 	}}
+	sink.initLifecycle()
 	writeDone := make(chan error, 1)
 	go func() {
 		_, err := sink.Write([]byte("record"))
@@ -193,7 +197,7 @@ func TestConcurrentCloseWaitsForWrite(t *testing.T) {
 	<-started
 	if sink.mu.TryLock() {
 		sink.mu.Unlock()
-		t.Error("write did not hold the lifecycle lock during the file operation")
+		t.Error("write did not hold the operation mutex during the file operation")
 	}
 	var closers sync.WaitGroup
 	const count = 8
@@ -371,8 +375,10 @@ type lifecycleFile struct {
 	write func([]byte) (int, error)
 	sync  func() error
 	close func() error
+	stat  func() (fs.FileInfo, error)
 }
 
 func (f *lifecycleFile) Write(p []byte) (int, error) { return f.write(p) }
 func (f *lifecycleFile) Sync() error                 { return f.sync() }
 func (f *lifecycleFile) Close() error                { return f.close() }
+func (f *lifecycleFile) Stat() (fs.FileInfo, error)  { return f.stat() }

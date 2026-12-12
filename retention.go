@@ -13,6 +13,11 @@ import (
 // recovery or compression fails. The caller schedules maintenance and handles
 // its errors.
 func (s *Sink) Maintain() error {
+	if err := s.admit("maintain", true); err != nil {
+		return err
+	}
+	defer s.release(true)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.operationError("maintain"); err != nil {

@@ -4,7 +4,7 @@
 
 Use one synchronous sink per active path. Append directly to an owned file, rotate before accepting a write that would cross the configured size threshold, and keep retention and gzip in explicit maintenance. Use exclusive filesystem operations, a private versioned archive namespace, and conservative recovery that preserves ambiguous data. Production uses the Go standard library.
 
-The current implementation uses Alternative A: one sink mutex serializes all public operations through completion. The owner approved Alternative C as a target that allows active-file operations to proceed during long archive streaming while keeping `Maintain` explicit and synchronous. C is unimplemented; Alternative A remains production behavior and fallback until C1–C6 and final owner review are complete. See [CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md) for the approved target model, behavioral amendments, diagrams and acceptance boundary.
+The current implementation retains Alternative A's full filesystem-operation serialization. C1 has added lifecycle admission and a `Close` drain barrier; C2–C6 remain unimplemented. Alternative C's resource-specific concurrency model is not active, and all public filesystem operations still serialize through one operation mutex. See [CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md) for the target model, C1 implementation boundary, diagrams and acceptance criteria.
 
 D4's no-replace hard-link publication is qualified on the hosted native targets and remains limited to supported local filesystems. D6's entry and allocation limits are internal safeguards, not storage quotas.
 
@@ -13,8 +13,9 @@ publishes a nonempty active file into its private archive namespace and creates
 the replacement. `Maintain` explicitly recovers recognized interrupted gzip
 states, optionally compresses raw archives, and applies retention. `Sync`
 reports the active-file synchronization request; `Close` releases the active
-handle. Alternative A serializes these operations through one mutex. The
-approved but unimplemented Alternative C coordination model is described in
+handle. C1 admits operations through a lifecycle gate and drains admitted work
+before closing, while one operation mutex still serializes all filesystem
+work. The remaining Alternative C coordination model is described in
 [CONCURRENT-MAINTENANCE.md](CONCURRENT-MAINTENANCE.md).
 
 ## Approved initial public API
@@ -59,7 +60,7 @@ func (s *Sink) Close() error
 
 ## Lifecycle and byte acceptance
 
-The states are active, failed and closed. `Open` returns a fully initialized sink or an error and attempts to close all handles it acquired. A single mutex serializes all operations through completion. Lock acquisition order determines the ordering of overlapping operations. After close, the sink rejects all operations other than repeated `Close`. `Close` attempts all remaining cleanup once and returns the same stored cleanup result to subsequent and concurrent callers. It performs neither maintenance nor an implicit sync. Failed sinks retain their cause for later operations and permit cleanup through `Close`. A fresh `Open` rechecks the filesystem.
+Lifecycle (open, closing, closed) is distinct from active-file health (healthy or terminally failed). `Open` returns a fully initialized sink or an error and attempts to close all handles it acquired. Each public filesystem operation first acquires lifecycle admission, then releases the gate before waiting for the operation mutex; filesystem operations remain fully serialized through completion. The first `Close` closes admission, wakes queued `Maintain` callers, waits for admitted operations, then closes the handle once. Concurrent and repeated `Close` calls return the same cached cleanup result. It performs neither maintenance nor an implicit sync. A failed sink retains its cause for admitted operations and remains eligible for cleanup through `Close`; lifecycle rejection takes precedence after closing starts. A zero-value sink is closed. `Open` returns a new instance and never reopens a closed instance. A fresh `Open` rechecks the filesystem.
 
 - `Write` treats an empty slice as a successful no-op on an active sink. On an active, nonempty file, rotate before a nonempty write if the existing size plus the request would exceed `MaxBytes`, using overflow-safe arithmetic. An exact boundary fits. An oversized request stays whole in its own empty segment and causes the next nonempty write to rotate. An existing oversized file follows the same pre-write rule. Empty manual rotation is a no-op.
 - A failed pre-write rotation returns `(0, err)`, even if the rollover reached disk before the failure. Once append starts, return the actual accepted byte count and file write error. Convert an unexplained short write into `io.ErrShortWrite`. Account for the accepted prefix even on error and never automatically replay it. A caller that retries must consider only the remaining suffix. A successful write is contained within one segment and may be split into system calls internally. Other sink operations cannot interleave with it.
