@@ -44,12 +44,12 @@ owner can review this short checklist:
 
 - To enable Pages from a phone, open the repository in a mobile browser (use
   **Desktop site** if the settings navigation is hidden). In **Settings →
-  Pages → Build and deployment**, set **Source** to **GitHub Actions**. Then
-  open **Settings → Secrets and variables → Actions → Variables**, add the
-  repository variable `GO_FILESINK_PAGES_ENABLED` with value `true`, and save.
-  After this PR is merged, a push to `main` builds and deploys the site only
-  after documentation validation and all native jobs pass. Feature branches
-  do not deploy.
+  Pages → Build and deployment**, set **Source** to **GitHub Actions**. No
+  repository variable is required. After this PR is merged, a push to `main`
+  builds and deploys the site only after documentation validation and all
+  native jobs pass. A manual run can be started from **Actions → CI → Run
+  workflow** by selecting `main`; only runs targeting `main` can deploy.
+  Feature branches do not deploy.
 - Protect `main` and require `Canonical Quality Gate`,
   `Go 1.26.2 Compatibility (Linux AMD64)`, and the Linux ARM64, Windows AMD64,
   and macOS ARM64 native jobs. Keep unattended merging disabled.
