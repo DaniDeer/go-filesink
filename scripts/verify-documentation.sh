@@ -40,4 +40,8 @@ lychee \
     --root-dir "$ROOT" \
     "${files[@]}"
 
+echo "=== Strict Zensical site build ==="
+
+zensical build --clean --strict
+
 echo "All documentation checks passed."

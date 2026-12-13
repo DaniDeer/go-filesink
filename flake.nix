@@ -61,6 +61,9 @@
           actionlint
           shellcheck
           shfmt
+
+          # Documentation site
+          (goPkgs.callPackage ./nix/zensical.nix { })
         ];
     in
     {

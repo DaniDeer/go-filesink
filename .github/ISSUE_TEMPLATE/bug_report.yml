@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a reproducible go-filesink problem.
+title: "bug: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not include production logs, credentials, personal data, or private
+        security reproductions. Report suspected vulnerabilities privately.
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should the sink have done?
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include returned byte counts and errors where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Use synthetic data and a temporary directory.
+      render: go
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Go version and go-filesink revision
+      placeholder: go1.26.12; v0.1.0 or commit
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS, architecture, and filesystem
+      placeholder: Linux amd64, local ext4
+    validations:
+      required: true

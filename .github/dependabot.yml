@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:00"
+      timezone: Etc/UTC
+    groups:
+      non-breaking-actions:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: devcontainers
+    directory: /
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:15"
+      timezone: Etc/UTC
+    groups:
+      devcontainer-features:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 3

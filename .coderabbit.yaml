@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+language: en-US
+
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Follow AGENTS.md and the consolidated authoritative documentation in
+        docs/operations.md, docs/architecture.md,
+        docs/architecture/concurrency.md, docs/storage-recovery.md,
+        docs/qualification.md, and docs/roadmap.md. Prioritize actionable
+        correctness, data integrity, security, lock ordering, filesystem
+        ownership, lifecycle, resource cleanup, maintainability, and
+        documentation consistency. Avoid speculative redesign and findings
+        already covered by canonical Nix quality gates.
+  auto_approvals:
+    enabled: false
+  finishing_touches:
+    docstrings: { enabled: false }
+    unit_tests: { enabled: false }
+    simplify: { enabled: false }
+    autofix: { enabled: false }
+    fix_ci: { enabled: false }
+    resolve_merge_conflict: { enabled: false }
+  tools:
+    actionlint: { enabled: false }
+    golangci-lint: { enabled: false }
+    markdownlint: { enabled: false }
+    shellcheck: { enabled: false }

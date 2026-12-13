@@ -32,5 +32,7 @@ go version
 gopls version
 nixfmt --version
 govulncheck -version
+test "$(zensical --version)" = "0.1.6"
+zensical --version
 
 echo "Development environment initialized successfully"
