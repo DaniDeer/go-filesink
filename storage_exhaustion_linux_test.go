@@ -5,24 +5,43 @@ package filesink
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"syscall"
 	"testing"
 )
 
 const boundedStorageEnv = "GO_FILESINK_C5_BOUNDED_TMPFS"
+const boundedStoragePrivateAckEnv = "GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK"
+const boundedStorageInodesEnv = "GO_FILESINK_C5_BOUNDED_TMPFS_INODES"
+const boundedStoragePrivateAck = "private-disposable-verified"
 const maxC5TmpfsBytes = 64 << 20
+const maxC5TmpfsInodes = 1024
 const tmpfsMagic = 0x01021994
 
+// Set boundedStorageEnv and boundedStoragePrivateAckEnv only after the test
+// operator verifies that the tmpfs is private to this disposable test
+// container. A small or empty filesystem alone does not establish isolation.
 func TestBoundedStorageExhaustion(t *testing.T) {
-	root := os.Getenv(boundedStorageEnv)
-	if root == "" {
+	configuredRoot := os.Getenv(boundedStorageEnv)
+	if configuredRoot == "" {
 		t.Skipf("requires an explicitly verified private bounded tmpfs via %s", boundedStorageEnv)
 	}
-	if filepath.Clean(root) != "/dev/shm" {
-		t.Fatalf("bounded storage root = %q, want the verified container-private /dev/shm", root)
+	var root string
+	switch configuredRoot {
+	case "/dev/shm":
+		root = "/dev/shm"
+	case "/bounded":
+		root = "/bounded"
+	default:
+		t.Fatalf("bounded storage root %q is unsupported; use a reviewed private mount path", configuredRoot)
+	}
+	if os.Getenv(boundedStoragePrivateAckEnv) != boundedStoragePrivateAck {
+		t.Fatalf("set %s=%s only after verifying the tmpfs mount is private and disposable", boundedStoragePrivateAckEnv, boundedStoragePrivateAck)
 	}
 	stat := boundedTmpfsStat(t, root)
 	total := tmpfsBytes(t, stat.Bsize, stat.Blocks)
@@ -33,7 +52,8 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 	if free != total {
 		t.Skipf("bounded tmpfs is not empty before test: free=%d total=%d", free, total)
 	}
-	t.Logf("bounded storage: tmpfs total=%d free=%d bytes", total, free)
+	t.Logf("bounded storage: tmpfs path=%q total=%d free=%d bytes inodes=%d free_inodes=%d", root, total, free, stat.Files, stat.Ffree)
+	compressionPayloadSize := min(uint64(8<<20), total/4)
 
 	t.Run("partial active append and recovery after space release", func(t *testing.T) {
 		dir := newBoundedTestDir(t, root)
@@ -56,6 +76,7 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 		if n < 0 || n >= len(payload) {
 			t.Fatalf("Write accepted %d of %d bytes; expect a valid bounded partial write", n, len(payload))
 		}
+		t.Logf("native append ENOSPC accepted positive prefix: %d of %d bytes", n, len(payload))
 		if errors.Is(writeErr, ErrFailed) {
 			t.Fatalf("ordinary append exhaustion became terminal: %v", writeErr)
 		}
@@ -79,7 +100,8 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		payload := deterministicNoise(8 << 20)
+		// #nosec G115 -- the value is bounded by the validated 64 MiB tmpfs size.
+		payload := deterministicNoise(int(compressionPayloadSize))
 		if _, err := sink.Write(payload); err != nil {
 			t.Fatal(err)
 		}
@@ -111,6 +133,126 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 		assertDecoded(t, segment, payload)
 		if got := archiveInventory(t, segment); len(got) != 2 || got[1] != gzipArchive {
 			t.Fatalf("archive inventory after retry = %v, want raw-free published gzip", got)
+		}
+	})
+
+	t.Run("rotation allocation inode exhaustion preserves active and retries", func(t *testing.T) {
+		limitText := os.Getenv(boundedStorageInodesEnv)
+		if limitText == "" {
+			t.Skipf("requires an explicitly configured small tmpfs inode limit via %s", boundedStorageInodesEnv)
+		}
+		limit, err := strconv.ParseUint(limitText, 10, 64)
+		if err != nil || limit == 0 || limit > maxC5TmpfsInodes {
+			t.Fatalf("bounded tmpfs inode limit %q must be between 1 and %d", limitText, maxC5TmpfsInodes)
+		}
+		before := boundedTmpfsStat(t, root)
+		if before.Files != limit || before.Ffree != limit-1 {
+			t.Fatalf("tmpfs inode boundary before fixture = total %d free %d, want total %d with only mount-root inode allocated", before.Files, before.Ffree, limit)
+		}
+
+		dir := newBoundedTestDir(t, root)
+		path := filepath.Join(dir, "active")
+		sink, err := Open(Config{Filename: path, MaxBytes: 32})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := sink.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := sink.Write([]byte("seed archive")); err != nil {
+			t.Fatal(err)
+		}
+		if err := sink.Rotate(); err != nil {
+			t.Fatalf("prepare existing archive before exhaustion: %v", err)
+		}
+		active := []byte("rotation-payload")
+		if _, err := sink.Write(active); err != nil {
+			t.Fatal(err)
+		}
+		beforeID, err := entryIdentity(path, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rootPath := archiveDir(path)
+		beforeInventory := archiveInventory(t, rootPath)
+		segmentDirs := consumerArchiveDirs(t, rootPath)
+		if len(segmentDirs) != 1 {
+			t.Fatalf("archive segments before exhaustion = %d, want one", len(segmentDirs))
+		}
+		assertContents(t, segmentDirs[0], rawArchive, "seed archive")
+
+		fillerDir := filepath.Join(dir, "metadata-filler")
+		// #nosec G703 -- fillerDir is a fixed child of a unique test-owned directory.
+		if err := os.Mkdir(fillerDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			// #nosec G703 -- fillerDir is created above inside the unique test directory.
+			if err := os.Remove(fillerDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Error(err)
+			}
+		})
+		filler := fillTmpfsInodes(t, fillerDir, limit)
+		if free := boundedTmpfsStat(t, root).Ffree; free != 0 {
+			t.Fatalf("free tmpfs inodes before rotation = %d, want zero", free)
+		}
+
+		rotateErr := sink.Rotate()
+		if !errors.Is(rotateErr, syscall.ENOSPC) || errors.Is(rotateErr, ErrFailed) {
+			t.Fatalf("Rotate at exhausted inode boundary = %v, want recoverable native ENOSPC", rotateErr)
+		}
+		assertActiveIdentityAndBytes(t, path, beforeID, string(active))
+		if got := archiveInventory(t, rootPath); !slices.Equal(got, beforeInventory) {
+			t.Fatalf("archive inventory after failed rotation = %v, want %v", got, beforeInventory)
+		}
+		assertContents(t, segmentDirs[0], rawArchive, "seed archive")
+
+		thresholdPayload := bytes.Repeat([]byte("x"), 20)
+		if n, err := sink.Write(thresholdPayload); n != 0 || !errors.Is(err, syscall.ENOSPC) || errors.Is(err, ErrFailed) {
+			t.Fatalf("threshold write under inode exhaustion = (%d, %v), want (0, recoverable ENOSPC)", n, err)
+		}
+		assertActiveIdentityAndBytes(t, path, beforeID, string(active))
+		if got := archiveInventory(t, rootPath); !slices.Equal(got, beforeInventory) {
+			t.Fatalf("archive inventory after failed threshold rotation = %v, want %v", got, beforeInventory)
+		}
+
+		if n, err := sink.Write([]byte("+live")); n != len("+live") || err != nil {
+			t.Fatalf("append after pre-mutation rotation failure = (%d, %v)", n, err)
+		}
+		wantSecond := string(active) + "+live"
+		assertActiveIdentityAndBytes(t, path, beforeID, wantSecond)
+		filler.release(t)
+		if err := sink.Rotate(); err != nil {
+			t.Fatalf("retry rotation after releasing metadata fillers: %v", err)
+		}
+		if err := sink.Maintain(); err != nil {
+			t.Fatalf("Maintain after retry: %v", err)
+		}
+		if err := sink.Close(); err != nil {
+			t.Fatalf("Close after retry: %v", err)
+		}
+		reopened, err := Open(Config{Filename: path, MaxBytes: 32})
+		if err != nil {
+			t.Fatalf("reopen after retry: %v", err)
+		}
+		if err := reopened.Maintain(); err != nil {
+			t.Fatalf("reopen Maintain: %v", err)
+		}
+		if err := reopened.Close(); err != nil {
+			t.Fatalf("reopen Close: %v", err)
+		}
+		assertArchives(t, dir, "seed archive", wantSecond)
+		assertContents(t, dir, "active", "")
+		finalSegments := consumerArchiveDirs(t, rootPath)
+		if len(finalSegments) != 2 {
+			t.Fatalf("archive segment count after retry and reopening = %d, want 2", len(finalSegments))
+		}
+		for _, segment := range finalSegments {
+			if got := archiveInventory(t, segment); !slices.Equal(got, []string{"./", rawArchive}) {
+				t.Fatalf("archive inventory at %s = %v, want one raw archive", segment, got)
+			}
 		}
 	})
 }
@@ -187,6 +329,78 @@ func fillTmpfsTo(t *testing.T, dir string, leaveBytes uint64) *tmpfsFiller {
 	}
 	t.Logf("bounded tmpfs before operation: total=%d free=%d bytes", tmpfsBytes(t, stat.Bsize, stat.Blocks), free)
 	return filler
+}
+
+func fillTmpfsInodes(t *testing.T, dir string, inodeLimit uint64) *tmpfsInodeFiller {
+	t.Helper()
+	filler := &tmpfsInodeFiller{dir: dir}
+	t.Cleanup(func() { filler.cleanup(t) })
+	for index := uint64(0); index < inodeLimit; index++ {
+		stat := boundedTmpfsStat(t, dir)
+		if stat.Ffree == 0 {
+			break
+		}
+		path := filepath.Join(dir, fmt.Sprintf("inode-%04d", index))
+		// #nosec G304,G703 -- path is a fixed child of an explicitly verified bounded test directory.
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			if errors.Is(err, syscall.ENOSPC) {
+				break
+			}
+			t.Fatalf("create bounded inode filler: %v", err)
+		}
+		filler.paths = append(filler.paths, path)
+		if err := file.Close(); err != nil {
+			t.Fatalf("close bounded inode filler: %v", err)
+		}
+	}
+	if stat := boundedTmpfsStat(t, dir); stat.Ffree != 0 {
+		t.Fatalf("inode filler stopped with %d of %d inodes free", stat.Ffree, inodeLimit)
+	}
+	t.Logf("bounded tmpfs inode exhaustion: total inodes=%d, test-owned fillers=%d", inodeLimit, len(filler.paths))
+	return filler
+}
+
+type tmpfsInodeFiller struct {
+	dir   string
+	paths []string
+}
+
+func (f *tmpfsInodeFiller) release(t *testing.T) {
+	t.Helper()
+	f.cleanup(t)
+	stat := boundedTmpfsStat(t, f.dir)
+	t.Logf("bounded tmpfs after inode release: free=%d/%d", stat.Ffree, stat.Files)
+}
+
+func (f *tmpfsInodeFiller) cleanup(t *testing.T) {
+	t.Helper()
+	for _, path := range f.paths {
+		// #nosec G703 -- paths are fixed filenames created inside the verified bounded test directory.
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Error(err)
+		}
+	}
+	f.paths = nil
+}
+
+func assertActiveIdentityAndBytes(t *testing.T, path string, expected fs.FileInfo, want string) {
+	t.Helper()
+	info, err := entryIdentity(path, 0)
+	if err != nil {
+		t.Fatalf("active identity %s: %v", path, err)
+	}
+	if !os.SameFile(expected, info) {
+		t.Fatalf("active file identity changed at %s", path)
+	}
+	// #nosec G304 -- path is the sink's owned active file below the verified tmpfs test directory.
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read active file %s: %v", path, err)
+	}
+	if string(contents) != want {
+		t.Fatalf("active bytes = %q, want %q", contents, want)
+	}
 }
 
 func (f *tmpfsFiller) release(t *testing.T) {

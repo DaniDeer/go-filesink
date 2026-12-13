@@ -128,24 +128,37 @@ remain separate milestones.
 | C-R04: live identity reservations, finite transform work set, conservative recovery and no-replace publication | C2 reservations, C3 finite-set tests, C4 interleavings, C5 `TestCompressionInterruptionAfterConcurrentActiveProgress`; restart recovery twice verifies exact bytes and inventory. | Hosted native interruption and hard-link checks pending. | Local Linux AMD64 pass; hosted C5 pending. |
 | C-R05: final-inventory retention transaction | C3 policy tests and C4 later-raw/retention-barrier tests remain unchanged and pass in the C5 full suite. | Native validation pending; later rotation may temporarily overshoot after final assessment. | Local Linux AMD64 pass; hosted C5 pending. |
 | C-R06: terminal failure and independent error outcomes | Existing stream-failure test plus C5 successful-compression/terminal-failure, successful-recovery/terminal-failure, and dual-cause recovery regressions. Evidence and reservation release are asserted. | Native cause and cleanup behavior pending. | Local Linux AMD64 pass; hosted C5 pending. |
-| C-R07: capacity and storage pressure | `TestBoundedStorageExhaustion` observed native `ENOSPC` on partial active append and gzip-stage streaming in the isolated 64 MiB container-private `/dev/shm` tmpfs; freeing filler allowed successful retry. Existing rotation reservation fault tests preserve active bytes. | Actual rotation reservation `ENOSPC` was not reproducible on this tmpfs: directory-only allocation succeeded at zero free data blocks. Do not equate this with a pass; a bounded native filesystem that fails metadata allocation is still required if that scenario is supported. | Append and stage ENOSPC pass on Linux AMD64; real rotation ENOSPC blocked by available filesystem behavior. |
+| C-R07: capacity and storage pressure | `TestBoundedStorageExhaustion` on a separate rootless container with a private 16 MiB tmpfs and 128-inode limit observed native `ENOSPC` for positive-prefix append, gzip-stage streaming, and rotation directory allocation. Rotation asserts `errors.Is(syscall.ENOSPC)`, preserved active identity/bytes and archive inventory, zero accepted bytes on threshold rotation, subsequent usable append, and successful retry, maintenance, close and reopen after removing owned inode fillers. | Results qualify this Linux tmpfs configuration only. Other filesystems may fail allocation differently. Cleanup/unlink-specific actual ENOSPC is not separately reproduced. | Actual append, stage and metadata ENOSPC pass on Linux AMD64; not a universal filesystem guarantee. |
 | C-R08: native correctness, resource ownership and recovery | C5 preserves C4 barrier, lifecycle, record-integrity, interruption, ownership and repeated lifecycle tests; Linux local full race suite passed. | Run final C5 suite on Linux ARM64, Windows AMD64 and macOS ARM64; inspect sharing/read-only, hard-link and interruption results. C6 and owner review remain required for production acceptance. | Local Linux AMD64 pass; native hosted C5 pending. |
 
 ## C5 local evidence snapshot
 
-Executed on the actual mounted implementation checkout for commit
-`54eee3424ce6d41ade10f286b14beb33a545d68d` (tree
-`9435d6f8f149a6f0f06f71866450edb084de0b27`), PR #15: Nix 2.34.0,
-Go 1.26.12, Linux AMD64, `GOTOOLCHAIN=local`. The six-gate command passed.
-The full race suite passed
+Executed on the actual mounted implementation checkout for the C5 PR #15
+follow-up candidate: Nix 2.34.0, Go 1.26.12, Linux AMD64,
+`GOTOOLCHAIN=local`. The six-gate command passed. The full race suite passed
 three repetitions. Fourteen deterministic lifecycle, streaming, terminal
 failure and retention tests passed 100 race-enabled repetitions. The
 concurrent-progress subprocess interruption and consumer/resource regressions
-passed three race-enabled repetitions. Coverage is 90.2%. The storage gate
-was enabled with `GO_FILESINK_C5_BOUNDED_TMPFS=/dev/shm`; the private tmpfs
-was 64 MiB, started and ended with all 64 MiB free, and its test directories
-were removed. No Linux test was skipped in the canonical run. Native
-Windows/macOS/ARM64 execution and all five final-head hosted checks are not yet
-run. The actual rotation ENOSPC case remains unqualified as described in
-C-R07; injected rotation-allocation failure is covered by
-`TestRotateReservationFailureKeepsActive`.
+passed three race-enabled repetitions. Coverage is 90.2%. The complete
+six-gate run left the opt-in test disabled, so the bounded-storage test skipped
+by default. A separate race-enabled opt-in run on the verified private
+development-container `/dev/shm` passed append and stage exhaustion; its
+metadata subtest skipped because that tmpfs has millions of inodes and must
+not be exhausted. The dedicated metadata test passed on the 128-inode mount
+described in `STATUS.md`. The initial C5 PR head passed all five hosted checks;
+the follow-up head's latest hosted result is recorded in PR #15.
+
+## Bounded-storage test operator contract
+
+The opt-in test defaults to skipped. It accepts only the reviewed mount paths
+`/dev/shm` and `/bounded`. Setting `GO_FILESINK_C5_BOUNDED_TMPFS` is
+destructive to free capacity on that mount.
+The operator must independently verify a private, disposable tmpfs mount;
+capacity and emptiness alone do not prove isolation. The test requires the
+explicit acknowledgment `GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK=private-disposable-verified`.
+Set `GO_FILESINK_C5_BOUNDED_TMPFS_INODES` only when the mount's actual inode
+limit has been verified; the test refuses limits above 1,024 and bounds
+filler creation by that limit. The accepted test run used a separate
+nonprivileged, network-isolated container, private IPC, a read-only root,
+16 MiB tmpfs with 128 inodes, 128 MiB memory, one CPU and 32 processes. The
+test-owned tmpfs started empty and was verified empty after cleanup.

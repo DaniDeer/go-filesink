@@ -1,4 +1,4 @@
-# Status — 2026-12-12
+# Status — 2026-12-13
 
 ## C5 correctness acceptance — local evidence
 
@@ -9,11 +9,10 @@
   workflow `49035522937` passed Canonical Quality Gate, Go 1.26.2
   Compatibility, Linux ARM64, Windows AMD64 and macOS ARM64.
 - C5 branch `gfs-c5-correctness-native` starts at that verified main commit.
-  Production Go source, dependencies, Nix tooling, devcontainer and CI are
-  unchanged. C5 commit `54eee3424ce6d41ade10f286b14beb33a545d68d` has tree
-  `9435d6f8f149a6f0f06f71866450edb084de0b27`; PR #15 is
-  <https://github.com/DaniDeer/go-filesink/pull/15>. It adds focused test
-  files and updates acceptance/documentation.
+  PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026` passed all five
+  hosted checks in workflow `49039489679`. This follow-up adds test-only
+  storage qualification and updates acceptance documentation; production Go
+  source, dependencies, Nix tooling, devcontainer and CI remain unchanged.
 - On the actual mounted `/repo` checkout, Nix 2.34.0 / Go 1.26.12
   (`GOTOOLCHAIN=local`, Linux AMD64), 14 deterministic lifecycle, streaming,
   terminal-failure and retention tests passed `go test -race -count=100`.
@@ -24,24 +23,38 @@
   native or Windows scan contexts, and 14 Markdown files linted with zero
   errors. Local-link validation passed. `flake.lock` SHA-256 is unchanged at
   `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-- A Linux-only opt-in bounded-storage regression used the rootless container's
-  private 64 MiB `/dev/shm` tmpfs. With only 512 KiB left, active append
-  returned native `ENOSPC` with a valid partial count and preserved exact
-  accepted-prefix bytes; space release allowed the suffix retry. With an 8
-  MiB deterministic incompressible archive and 512 KiB left, gzip-stage
-  streaming returned native `ENOSPC`, preserved the raw archive and retried
-  successfully after space release. The tmpfs began and ended with all 64 MiB
-  free, and test-owned directories were removed. The test is enabled in the
-  canonical run via `GO_FILESINK_C5_BOUNDED_TMPFS=/dev/shm`.
-- Actual rotation-reservation `ENOSPC` remains unqualified: with zero free
-  data blocks this tmpfs still accepted the segment-directory allocation,
-  because this rotation phase allocates namespace metadata without copying
-  active data. An attempt to exhaust tmpfs inodes was stopped when inspection
-  showed millions of available inodes; the test artifacts were removed and
-  all tmpfs capacity was restored. Existing injected
-  `TestRotateReservationFailureKeepsActive` covers pre-mutation failure and
-  active-byte preservation. This is a known C5 acceptance limitation, not a
-  claimed actual-storage pass.
+- The Linux-only opt-in bounded-storage test requires both a mount path and
+  `GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK=private-disposable-verified`.
+  Capacity and emptiness are not proof of isolation; the operator must
+  independently verify the mount is private and disposable. The canonical
+  run used the existing development container's private 64 MiB `/dev/shm`
+  tmpfs for append and stage cases. It verified and restored all free space.
+  The test requires the explicit acknowledgment and skips the metadata
+  subtest unless a small verified inode count is supplied.
+- Actual bounded metadata exhaustion passed in a separate rootless container
+  using the same pinned image digest, `--network none`, private IPC,
+  `Privileged=false`, dropped capabilities, no-new-privileges, read-only root,
+  128 MiB memory, one CPU, 32-process limit, and a private tmpfs mounted at
+  `/bounded` with `size=16m,nr_inodes=128`. Before execution,
+  `docker inspect`, `statfs` and `/proc/self/mountinfo` confirmed those limits;
+  the mount started empty with 127/128 inodes free. A 128-inode bounded filler
+  created 120 owned files to reach zero free inodes. Manual rotation returned
+  native `ENOSPC` through `errors.Is`, did not set `ErrFailed`, and preserved
+  active file identity/bytes plus the existing archive inventory. A
+  threshold-triggered write returned zero bytes with native `ENOSPC` and
+  preserved the same evidence. An append remained usable. Removing only the
+  test-owned fillers allowed rotation, maintenance, Close, reopen, maintenance
+  and Close to succeed with exact archive bytes and inventory. The tmpfs
+  returned to 127/128 free inodes and all 16 MiB free; the container and
+  temporary test binary were removed.
+- The actual partial append accepted a positive prefix: **524,288 of
+  2,097,140 bytes** before native `ENOSPC`; the test checks and logs the
+  positive count and exact accepted-prefix bytes. The deterministic 4 MiB
+  incompressible archive also produced native stage `ENOSPC`, preserved raw
+  bytes, and compressed successfully after filler removal. These results
+  qualify the tested Linux tmpfs only. Cleanup/unlink-specific actual ENOSPC
+  and behavior on other filesystem families remain unqualified; injected
+  rotation and cleanup failures remain separate evidence.
 - `TestTerminalRotationFailureDuringSuccessfulCompression` verifies no
   publication or cleanup after a successful stream when terminal failure is
   published. The recovery-comparison cases verify exact comparison can finish
@@ -56,6 +69,13 @@
   `os.Executable`, and deterministic non-compressible fixture bytes replaced
   `math/rand`. The rerun passed the full code/security gates. No production
   defect was demonstrated and no production implementation was changed.
+- Review of C4/C5 blocking tests found the stream barriers use `t.Cleanup` to
+  release channels, shared `awaitSignal`/`awaitValue` helpers with 5-second
+  test watchdogs, and subprocess interruption tests with 30-second contexts.
+  The new inode fixture has a 1,024-entry hard cap, registers filler and
+  directory cleanup before exhaustion, and limits the executed configuration
+  to 128 inodes. No arbitrary sleeps or production timeout guarantees were
+  added.
 - Workflow `49039159112` was triggered on PR #15 head
   `54eee3424ce6d41ade10f286b14beb33a545d68d`. At the latest check, Canonical
   Quality Gate, Go 1.26.2 Compatibility and Windows AMD64 were in progress;
@@ -364,4 +384,47 @@ repository, but separate owner approval is required for release publication.
   shutdown, continuous-quota or power-loss claim. C5 native/resource
   acceptance and C6 characterization remain outstanding. Local execution is
   Linux AMD64 only; Windows AMD64, Linux ARM64 and macOS ARM64 require hosted
-  validation remains a C5 requirement.
+  validation for this branch's C5 checks.
+
+## C5 final storage qualification follow-up
+
+- The initially reviewed PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026`
+  passed all five checks in workflow `49039489679`. This follow-up adds the
+  opt-in bounded inode-exhaustion regression and documents the operator's
+  private/disposable mount verification requirement; it needs a fresh hosted
+  workflow on the updated PR head.
+- The managed Docker daemon was rootless. A separate disposable container
+  used the existing pinned image digest with no network, private IPC, a
+  read-only root, dropped capabilities, no-new-privileges, 128 MiB memory,
+  one CPU, a 32-process limit, and private `/bounded` tmpfs at 16 MiB and 128
+  inodes. Before testing, `docker inspect` reported `Privileged=false` and
+  the expected isolation/resource settings; `statfs` showed 4,096 free
+  4-KiB blocks and 127/128 free inodes; `/proc/self/mountinfo` confirmed
+  `size=16384k,nr_inodes=128`. The mount was empty before and after the test.
+- The complete `TestBoundedStorageExhaustion` run in that container passed:
+  native append `ENOSPC` accepted 524,288 of 2,097,140 bytes and verified the
+  exact accepted prefix; gzip-stage `ENOSPC` preserved raw data and succeeded
+  after release; metadata exhaustion created 120 test-owned filler files and
+  produced native rotation `ENOSPC`. Both manual and threshold-triggered
+  rotation failures preserved active identity/bytes and archive inventory;
+  the threshold write accepted zero bytes. A later append remained usable.
+  Releasing fillers permitted rotation, Maintain, Close, reopen, Maintain and
+  Close with exact archive contents. Container and binary were removed.
+- The six canonical gates passed on the actual mounted checkout with Nix
+  2.34.0 / Go 1.26.12 / Linux AMD64 / `GOTOOLCHAIN=local`, using
+  `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh`. Coverage is 90.2%. Infrastructure, formatting,
+  code, race/coverage, security and documentation gates passed; lint found
+  zero issues; native and Windows-context vulnerability checks found none;
+  14 Markdown files had zero errors and local links had 92 OK, zero errors.
+  The opt-in bounded-storage test was unset and skipped by default in this
+  complete run. A separate race-enabled opt-in run on the private development
+  `/dev/shm` passed append and stage checks and skipped the metadata subtest
+  because it has millions of inodes; metadata passed separately in the
+  128-inode container. `flake.lock` SHA-256 remains
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- The blocking-test review found channel barriers register cleanup release
+  functions; shared waits have 5-second watchdogs and subprocess interruptions
+  use 30-second contexts. Inode filler creation is capped at 1,024 entries
+  and only executed with a verified 128-inode tmpfs. No arbitrary sleeps or
+  production changes were introduced.
