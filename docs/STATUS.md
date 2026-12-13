@@ -16,13 +16,15 @@ quota, power-loss durability, or a bounded shutdown time. The high-backlog
 inventory/reservation scan cost remains documented. Consumer integration and
 consumer production acceptance are separate from standalone acceptance.
 
-GFS-E04 consumer integration design is authorized and in progress. The exact
-verified go-logx main baseline is commit
+GFS-E04 design is complete and at owner review; integration decisions remain
+outstanding. The verified go-logx main baseline is commit
 `3036ba971ee451dda34093f9a50685118740b299`, tree
-`10243d142a82d1b7fa423e9febab8ca75c98bf44`; it follows the lifecycle and
-diagnostics baseline `bb50e98` with MIT license commit `3036ba9`. No go-logx
-source is modified by this task. GFS-11 remains unstarted; release publication
-is separately authorized.
+`10243d142a82d1b7fa423e9febab8ca75c98bf44`; it follows lifecycle and
+diagnostics commit `bb50e989a1b8fe7e228b1a64a5f3d006add88cfc` and is the MIT
+license commit. LF01–LF10 definitions and reassessment are maintained in the
+pinned go-logx [QUALITY.md](https://github.com/DaniDeer/go-logx/blob/3036ba971ee451dda34093f9a50685118740b299/QUALITY.md).
+No go-logx source is modified. GFS-11 remains unstarted; release publication
+requires separate owner approval.
 
 ## C5 correctness acceptance — local evidence
 
