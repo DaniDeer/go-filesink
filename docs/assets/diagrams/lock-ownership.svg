@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 480 475">
+  <title id="title">Three synchronization domains</title>
+  <desc id="desc">Lifecycle admission uses lifeMu, active-file operations use activeMu, and archive ownership uses storeMu. Nested operation locks are activeMu followed by storeMu only.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#36465b" />
+    </marker>
+  </defs>
+  <style>
+ text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:#17243a}
+ .title{font-size:21px;font-weight:700}.label{font-size:15px;font-weight:650}.sub{font-size:13px;font-weight:450}
+ .card{fill:#f4f7fc;stroke:#50627a;stroke-width:1.6}.caller{fill:#eef7ff;stroke:#246b9a}.serial{fill:#fff4e8;stroke:#9a5d19}.stream{fill:#eaf7f1;stroke:#247b58}.state{fill:#f4efff;stroke:#6948a0}
+ .line{stroke:#36465b;stroke-width:1.8;fill:none;marker-end:url(#arrow)}.dashed{stroke-dasharray:6 5}
+ .small{font-size:13px;font-weight:500}.tag{font-size:12px;font-weight:700;letter-spacing:.3px}
+</style>
+  <rect x="50" y="22" width="380" height="112" rx="12" class="caller" />
+  <text x="240.0" y="43" text-anchor="middle" class="label">Lifecycle · lifeMu</text>
+  <text x="240.0" y="63" text-anchor="middle" class="sub">state · admitted count · Maintain single-flight</text>
+  <text x="240.0" y="83" text-anchor="middle" class="sub">Close result · Close waits for admitted work</text>
+  <text x="240.0" y="103" text-anchor="middle" class="sub">Released before filesystem work or operation</text>
+  <text x="240.0" y="123" text-anchor="middle" class="sub">locks</text>
+  <path d="M240 134 L240 161" class="line" />
+  <rect x="50" y="161" width="380" height="104" rx="12" class="serial" />
+  <text x="240.0" y="182" text-anchor="middle" class="label">Active file · activeMu</text>
+  <text x="240.0" y="202" text-anchor="middle" class="sub">active handle · canonical path · accepted size</text>
+  <text x="240.0" y="222" text-anchor="middle" class="sub">Write · Sync · Close cleanup · full Rotate</text>
+  <text x="240.0" y="242" text-anchor="middle" class="sub">transaction</text>
+  <path d="M240 265 L240 292" class="line" />
+  <rect x="50" y="292" width="380" height="119" rx="12" class="state" />
+  <text x="240.0" y="313" text-anchor="middle" class="label">Archive store · storeMu</text>
+  <text x="240.0" y="333" text-anchor="middle" class="sub">active identity · terminal health · root/marker</text>
+  <text x="240.0" y="353" text-anchor="middle" class="sub">sequence · reservations · archive namespace</text>
+  <text x="240.0" y="373" text-anchor="middle" class="sub">Maintenance uses storeMu alone; never storeMu →</text>
+  <text x="240.0" y="393" text-anchor="middle" class="sub">activeMu</text>
+  <rect x="35" y="431" width="410" height="36" rx="8" class="card" />
+  <text x="240.0" y="441.0" text-anchor="middle" class="small">lifeMu is not held during filesystem I/O.</text>
+  <text x="240.0" y="457.0" text-anchor="middle" class="small">The only nested operation-lock order is activeMu → storeMu.</text>
+</svg>

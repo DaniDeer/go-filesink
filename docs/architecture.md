@@ -49,6 +49,18 @@ The [advanced concurrency and locking page](architecture/concurrency.md) records
 the current lock ownership, reservation phases, and remaining contention. The
 [storage page](storage-recovery.md) records archive naming and recovery.
 
+![System overview: the caller owns scheduling and error reporting; the Sink owns one active file and its sibling archive store; maintenance synchronously compresses, recovers, and retains archives without an internal worker.](assets/diagrams/system-ownership.svg)
+
+*The caller decides when to maintain and how to report errors. The sink owns file operations and archive transitions; it creates no worker, timer, or queue.*
+
+![Lifecycle flow from Open through Write, Sync, Rotate, Maintain, and Close. ErrRetentionUnsatisfied is nonterminal; ErrFailed requires closing and explicitly opening a new Sink.](assets/diagrams/lifecycle.svg)
+
+*Operations are explicit. Close drains and releases resources; it does not implicitly synchronize or maintain.*
+
+![Nonterminal errors can leave a sink usable; terminal ErrFailed stops destructive work, requires Close, and can be followed by explicit Open. Ambiguous archive evidence is preserved.](assets/diagrams/failure-recovery.svg)
+
+*Policy and I/O results remain distinct from terminal loss of active-file health. Recovery preserves ambiguous archive evidence, and logical retention is not a physical disk quota.*
+
 ## Qualification scope
 
 Alternative C is accepted for standalone use within the evidence in

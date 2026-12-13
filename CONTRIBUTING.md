@@ -46,6 +46,16 @@ remove digest pins or automate their replacement.
 - Run the canonical gates and report exact commands, skips and findings.
 - Do not publish a release or create a tag without separate owner approval.
 
+### Architecture diagrams
+
+Static SVGs in `docs/assets/diagrams/` are maintained alongside the contracts
+they explain. When an architecture or synchronization contract changes, update
+the affected SVG and its alt text/caption in the same change. Keep diagrams
+self-contained, readable at phone width, and consistent with the authoritative
+architecture pages. Run the canonical documentation gate and inspect the
+rendered site at mobile and desktop widths; do not add a runtime renderer or
+external SVG resource.
+
 See [architecture](docs/architecture.md),
 [operations](docs/operations.md),
 [qualification](docs/qualification.md), and

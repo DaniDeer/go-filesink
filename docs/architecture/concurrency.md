@@ -11,6 +11,10 @@ promise lock-free operations, fairness, bounded latency, or bounded shutdown.
 | Active (`activeMu`) | Active handle, canonical path, accepted size. | Serializes `Write`, `Sync`, `Close` cleanup, and the complete rotation transaction. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
+![Three synchronization domains: lifeMu admits work and drains it at Close; activeMu owns active-file operations; storeMu owns archive identities and namespace. Nested order is activeMu then storeMu; maintenance does not acquire activeMu while holding storeMu.](../assets/diagrams/lock-ownership.svg)
+
+*Lifecycle admission is separate from filesystem serialization. The only nested operation-lock order is `activeMu` then `storeMu`.*
+
 The zero-value `Sink` is closed and cannot be reopened. `Open` returns a new
 instance. Terminal active health is distinct from lifecycle closure. Ordinary
 non-rotating `Write` and `Sync` use an in-memory health check; they do not add
@@ -48,6 +52,10 @@ before revalidating and performing destructive namespace transitions.
 Recognized raw-plus-stage recovery without a published gzip need not release
 the store lock for a long comparison.
 
+![Maintain admits one caller, captures a finite verified work set, reserves and opens each segment under storeMu, streams outside operation locks, then revalidates and publishes or recovers under storeMu before final inventory and retention.](../assets/diagrams/maintenance-phases.svg)
+
+*Setup and namespace transitions are serialized. Long compression and recovery comparison run outside both operation locks; final retention is a separate serialized transaction.*
+
 If rotation publishes terminal failure during streaming, maintenance stops
 before another destructive transition or retention, closes owned handles,
 releases the reservation, and preserves ambiguous evidence. Independent
@@ -77,3 +85,7 @@ archive and transformation inventories grow. Avoid an unnecessarily large
 backlog; see [performance characterization](../performance.md). No
 continuous quota or latency guarantee follows from these synchronization
 contracts.
+
+![Illustrative timeline: while maintenance streams an archive without operation locks, Write, Sync, and Rotate can proceed; short setup, publication, inventory, and retention phases may contend; Close waits for admitted maintenance.](../assets/diagrams/concurrent-timeline.svg)
+
+*This illustrates an available progress path, not fairness, lock-free operation, or a latency bound. Close waits for admitted maintenance to finish or stop safely.*

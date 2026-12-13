@@ -33,6 +33,10 @@ no-replace hard link. The verified stage alias is removed before the raw
 name. Failures preserve the original raw archive where ownership can be
 proved, and ambiguous evidence is left for inspection.
 
+![Storage layout: active file beside a hidden sibling archive directory containing the format marker and timestamped sequence segments; each segment may contain raw, raw.gz.tmp, or published raw.gz files.](assets/diagrams/archive-layout.svg)
+
+*The gzip stage is exclusive. Publication creates a no-replace hard-link alias; after identity checks, the stage alias is removed before the raw archive.*
+
 ## `Maintain` and recovery
 
 Each pass captures a finite set of verified identities and expected recovery
