@@ -126,6 +126,7 @@ after the blocking archive becomes eligible.
 Run `Maintain` after explicit rotation or on an application-owned schedule
 for automatic rotation. Choose the interval according to archive growth,
 temporary disk space, and how long writes can wait during maintenance.
+C6 measurements found that writes progress during long compression and recovery streams, while repeated inventory validation becomes costly with large backlogs; neither a latency bound nor a hard storage quota is promised. See the [characterization record](docs/CHARACTERIZATION.md#c6-performance-and-resource-characterization--2026-12-13) for scope and limitations.
 On shutdown, stop producers and the scheduler, wait for their outstanding
 work, call `Sync` if needed, and call `Close` even if an earlier operation
 failed. Report cleanup errors separately from accepted writes.

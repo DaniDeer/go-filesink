@@ -219,3 +219,22 @@ the metadata subtest because that tmpfs has millions of inodes; the bounded
 128-inode run passed all three subtests. Storage-test head
 `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five hosted checks in
 workflow `49089950747`.
+
+## C6 performance and resource review — 2026-12-13
+
+C5 baseline is accepted at tree `4900966039988e84be56fc2e9ee88d0a1fd8534f`; PR #15 hosted workflow `49090742272` passed all five checks. C6 measured Alternative A (`1967302ef97bb96c71a90aa9104a32a60843f774`) against Alternative C on the same Linux AMD64/Nix 2.34.0/Go 1.26.12 runtime. The complete private report and checksums are retained at `/workspace/gfsc6-private`; public scope/results are summarized in `docs/CHARACTERIZATION.md`, and the repeatable standard-library harness is in `benchmarks/c6`.
+
+Evidence shows materially better write progress during long compression/recovery streaming under C, mixed normal-write overhead, and higher repeated inventory/reservation scan cost at large archive counts. Record/archive integrity checks passed in exercised workloads. Producer-free streaming heap stayed in the low single-digit MiB range for 8–100 MiB fixtures, with process RSS around 5–9 MiB in this environment. A high archive backlog is the main documented operational limitation; no numeric latency target has been approved. The C6 recommendation is **PASS with this limitation documented**, pending owner review. C5 hosted acceptance is not a substitute for C6 hosted checks: all five checks are required on the final C6 PR head.
+
+Final Alternative C production acceptance remains pending owner decision. No release or tag is authorized. Power-loss durability, phase-specific final-retention latency, native non-Linux performance, and sustained multi-hour backlog convergence are not established by this campaign.
+
+Local C6 verification on the submitted candidate passed infrastructure, Go
+format/import checks, static analysis, race/coverage tests (90.9% coverage),
+and documentation validation. The default opt-in storage test skipped. The
+full gate wrapper is incomplete locally because govulncheck timed out connecting
+to the configured proxy for `vuln.go.dev`; a separate retry had the same result.
+TLS verification remained enabled. The hosted Canonical Quality Gate is
+required to close this environment-specific gap. The benchmark submodule passed
+`go test -mod=readonly ./...` and `go vet -mod=readonly ./...`; A and C harness
+smoke invocations passed. `flake.lock` SHA-256 is unchanged at
+`87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
