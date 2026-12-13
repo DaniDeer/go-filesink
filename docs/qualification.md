@@ -1,0 +1,137 @@
+# Qualification record
+
+This record links the accepted C0–C6 work to exact source revisions and hosted
+evidence. The standalone Alternative C architecture was accepted by the owner
+on 2026-12-13 within the limitations recorded here. It does not constitute
+go-logx integration or release-publication approval.
+
+## Accepted milestone revisions
+
+| Stage | Accepted source | Hosted evidence |
+| --- | --- | --- |
+| C0 / GFS-10 baseline | Main `1fe302517435dd7bd8677ca7cab41ead6e46f4b8`, tree `2e55807ccacc52910f7e83a417d45f2f5a34b2bd`; PR #10. | Owner-reviewed baseline. |
+| C1 | PR #11 head `642013ba51b813af6d660ee609f283e4c0d9d1b0`; merged main `58351d56b31e55e2ce98c757ce354cbfeff169fd`, tree `4c50ed89238e7f9d800aafd9b92f8f872c00c2b6`. | Merged-main workflow [49012125139](https://github.com/DaniDeer/go-filesink/actions/runs/49012125139) passed all five checks. |
+| C2 | PR #12 head `4fb3249d88791d5424bc969238de8817ec6ebe73`, tree `48dee5bb8b0e72b3f77d6b18a552435b4d0ad815`; merged main `a3def0aefa8e646b53ea69c162fee2ec53700341`. | Merged-main workflow [49022391017](https://github.com/DaniDeer/go-filesink/actions/runs/49022391017) passed all five checks. |
+| C3 | PR #13 head `69b69307690f65ab73f15b99661f44290ce509ed`, tree `ba0a818814c5106aa296293413cf0b428180fdbc`; merged main `c0e5121baeb6df3a8e174266b259cff582645777`. | Merged-main workflow [49027575153](https://github.com/DaniDeer/go-filesink/actions/runs/49027575153) passed all five checks. |
+| C4 | PR #14 head `5131e7215f85bbae7f7521157a64a224537e18b9`, tree `a88f74b858bef8f7fc4e911a16a15c74ec4e67de`. | Merged-main workflow [49035522937](https://github.com/DaniDeer/go-filesink/actions/runs/49035522937) passed all five checks. |
+| C5 | PR #15 head `0229af8ec05722f490cc5e129fe2b641f1b86474`, tree `4900966039988e84be56fc2e9ee88d0a1fd8534f`; merged main `ce9aa95e221b2191e89c45a655a30a0451d8c4a5`. | All five checks passed in workflow [49090742272](https://github.com/DaniDeer/go-filesink/actions/runs/49090742272). Bounded-storage follow-up `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five in [49089950747](https://github.com/DaniDeer/go-filesink/actions/runs/49089950747). |
+| C6 | PR #16 head `eeb6eea2bfd05f41a48e8899db6dff3725a5bc35`, tree `447180aab3f61197ff8fffcf1f9d14d02dc74a61`; merged main `15f551e64a3d0dbb89eed1273c2b038e5db2adfa`. | All five checks passed in workflow [49102557891](https://github.com/DaniDeer/go-filesink/actions/runs/49102557891); merged-main workflow [49103380706](https://github.com/DaniDeer/go-filesink/actions/runs/49103380706) also passed. |
+| Documentation review | PR #17 corrected head `acea29a0a3eb08a0cc07037b01d9054ab5e1594c`; merged main `bd4edcb75432e0a84b33fe8dfaa576ee85df9aae`, tree `eca199f91c97d1b25d9bf20362f84247d410a226`. | Merged-main workflow [49107160614](https://github.com/DaniDeer/go-filesink/actions/runs/49107160614) passed all five checks. |
+
+## Native correctness and storage evidence
+
+Hosted jobs ran native tests on Linux ARM64, Windows AMD64, and macOS ARM64;
+the canonical Linux AMD64 job ran the six Nix gates and three race-enabled
+suite repetitions. A separate Linux AMD64 job validated Go 1.26.2. Native
+Windows tests cover drive paths, path aliases, symlinks, file identity,
+no-replace hard links, sharing denial, read-only files, cleanup and recovery.
+Unix targets cover local paths, file identity, hard links, sync, process
+interruption and resource cleanup. Hosted correctness is not native
+performance evidence.
+
+C5's bounded-storage test used a separate non-privileged rootless container
+with a private 16 MiB tmpfs limited to 128 inodes. Mount isolation and limits
+were checked before execution. It observed native Linux `ENOSPC` in three
+distinct cases:
+
+- Append accepted a positive prefix of 524,288 bytes from a 2,097,140-byte
+  request and verified exact prefix accounting.
+- Gzip-stage streaming exhausted storage, preserved the raw archive, and
+  succeeded after test-owned space was released.
+- Rotation metadata allocation failed before mutation. Manual rotation
+  preserved active identity, bytes, and inventory; threshold rotation
+  accepted zero bytes. Later append and retry, maintenance, close and reopen
+  succeeded after releasing only test-owned fillers.
+
+This qualifies that bounded Linux tmpfs configuration, not every filesystem.
+Cleanup/unlink-specific actual `ENOSPC` was not separately reproduced. The
+test remains opt-in and requires explicit operator confirmation of a private,
+disposable mount; capacity and emptiness alone do not prove isolation.
+
+## C6 comparative characterization
+
+C6 compared Alternative A at `1967302ef97bb96c71a90aa9104a32a60843f774`
+(tree `9fe0db8950f343353e34df9478a87f4bba6c056c`) with Alternative C at the
+accepted C5 tree above. It used the same pinned Linux AMD64/Nix 2.34.0/Go
+1.26.12 environment, synthetic inputs, and isolated harness for both versions.
+It included small append records, structured logging, concurrent producers,
+rotation, retention, compression/recovery at increasing sizes including
+100 MiB, sustained workloads, and bounded multi-sink scenarios. Exact
+measurement summaries and limitations are in
+[performance characterization](performance.md); private raw data is not
+stored in this repository.
+
+The principal measured result was materially better writer progress during
+long compression and recovery streams in C. Normal-write overhead was mixed.
+Repeated inventory/reservation validation cost increased with large archive
+backlogs. One-sink sustained throughput increased in the measured workload;
+three independently owned sinks had similar aggregate throughput. These
+observations are descriptive measurements, not universal rankings or
+statistically significant claims. No consumer latency threshold was approved.
+
+## Security evidence
+
+Production imports remain standard-library-only. The canonical hosted quality
+gate includes `govulncheck` for native and Windows build contexts. The prior
+release record noted an `encoding/json` module-level advisory that was not
+reachable through imported symbols, and a later local C6 database fetch
+timed out through the configured proxy while TLS verification remained on.
+On this consolidation candidate, `verify-security.sh` completed both native
+Linux AMD64 and Windows AMD64 analyses against the pinned database (updated
+2026-12-11). Both reported **No vulnerabilities found**; no reachable,
+imported-package, module-only, or feed/network findings were reported. The
+historical advisory and timeout are not current scan results.
+
+## Engineering provenance and attribution
+
+The engineering foundation was adapted from the go-logx export at commit
+[`47b3a26712b6a982bb0cee4ec9805428042ec736`](https://github.com/DaniDeer/go-logx/tree/47b3a26712b6a982bb0cee4ec9805428042ec736).
+The 18-file reference export is retained in the original go-filesink baseline
+at commit
+[`434834d940a0e1a952f291219cc87cd042cbe31c`](https://github.com/DaniDeer/go-filesink/tree/434834d940a0e1a952f291219cc87cd042cbe31c/reference/go-logx).
+It was adapted rather than vendored. The product imports only the Go standard
+library. Nix inputs, development-container components, GitHub Actions, and
+documentation tooling are build-time tools and remain subject to their own
+licenses and source terms. Zensical 0.1.6 is obtained from its pinned PyPI
+source distribution and Cargo vendor inputs in the repository's Nix
+packaging; its Python dependency set comes from the already locked
+`nixpkgs-go` input, with no flake input or Go toolchain pin change. Zensical is
+MIT-licensed. Future third-party material must retain
+its applicable notices. The project itself is MIT-licensed under the root
+[`LICENSE`](https://github.com/DaniDeer/go-filesink/blob/main/LICENSE), added in PR #9 and merged at
+`70237cff28a47c53b39fc86feac7ca153538c5ec`. License selection is distinct
+from release-publication approval.
+
+## Canonical engineering checks
+
+The maintained command is
+`nix develop --no-update-lock-file --command ./scripts/verify-all.sh`.
+It validates infrastructure, formatting, static analysis, race-enabled tests
+and coverage, vulnerability findings, and documentation lint, local links,
+and the strict site build. The locked canonical Go is 1.26.12; Go 1.26.2 is
+qualified separately by hosted Linux AMD64 CI. The canonical checks keep
+module operations read-only and `GOTOOLCHAIN=local`. CI is pinned to full
+action commit SHAs and validates native Linux ARM64, Windows AMD64, and
+macOS ARM64 correctness. It does not characterize performance on those
+platforms.
+
+## Accepted limitations
+
+- Trusted existing local directory and one owner per active path across
+  aliases are required. Concurrent hostile directory mutation and
+  cross-process coordination are not covered.
+- Hard-link no-replace operations and stable identities are required on the
+  target filesystem. Other filesystem types need separate qualification.
+- Retention limits are assessed after maintenance and are not a physical
+  storage quota. Raw plus staged gzip output and metadata require additional
+  space.
+- C4 proves progress during long streams, but inventory, setup, publication,
+  cleanup, rotation, and final retention may still contend. High archive
+  backlogs increase scan cost.
+- Native performance outside Linux AMD64, long-duration backlog convergence,
+  phase-specific final-retention latency, fairness, bounded shutdown, and
+  power-loss durability are not established.
+
+Standalone Alternative C is accepted within this scope. The open
+[go-logx integration design](integration/go-logx.md) and its consumer
+decisions are separate. Release preparation is in [release readiness](release.md).

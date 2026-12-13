@@ -1,0 +1,6 @@
+paths:
+  .github/workflows/ci.yml:
+    ignore:
+      # queue: max is supported by GitHub Actions but not yet recognized by
+      # the pinned actionlint release. Keep all other diagnostics enabled.
+      - 'unexpected key "queue" for "concurrency" section'

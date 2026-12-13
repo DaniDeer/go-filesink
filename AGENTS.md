@@ -1,15 +1,33 @@
-# Agent instructions
+# Repository instructions
 
-Project: proposed `github.com/DaniDeer/go-filesink`, an independent Go file-output library. The owner has approved the make decision, not an unrestricted implementation or publication.
+This repository contains the standalone Go module
+`github.com/DaniDeer/go-filesink`; its package name is `filesink`.
 
-Read `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` and `docs/STATUS.md` before work. Follow the approved architecture and its qualifications. Record unresolved decisions explicitly. Obtain owner approval before changing public contracts.
+Before changing behavior, read the current contracts in
+[`docs/operations.md`](docs/operations.md),
+[`docs/architecture.md`](docs/architecture.md),
+[`docs/architecture/concurrency.md`](docs/architecture/concurrency.md), and
+[`docs/storage-recovery.md`](docs/storage-recovery.md). Use
+[`docs/qualification.md`](docs/qualification.md) for accepted evidence and
+known limitations. The open consumer integration design is
+[`docs/integration/go-logx.md`](docs/integration/go-logx.md); it does not
+authorize changes to go-logx or go-filesink's public API.
 
-- English source, comments, commits and repository documentation. German owner-facing summaries are welcome.
-- Standard library only for production. No dependency on go-logx, slog, errx or telemetry frameworks. Prefer native io and error contracts.
-- Canonical Nix development environment, Go 1.26.12 baseline and proposed minimum 1.26.2; no toolchain upgrade without approval. Use GOTOOLCHAIN=local and readonly module mode for verification. The release coverage target is at least 90%. Measure coverage before enforcing a numeric CI threshold. The owner selected MIT; see LICENSE. License selection does not authorize release publication.
-- Work on one approved milestone at a time. Establish failing regression tests before fixing defects; then run focused and integrated gates. Never weaken tests or disable race detection to pass.
-- Preserve data over convenience. No destructive tests outside isolated temporary directories. Do not use real service logs, credentials or enterprise resources.
-- No implicit network services, unbounded queues, global mutable configuration or unmanaged goroutines. Keep API small; avoid speculative abstractions.
-- Do not create remote repositories, push, tag, release, deploy, publish reports or change credentials without explicit owner approval. For this new repository, do not commit until the owner approves the checkpoint. Never alter go-logx from this project.
-- Keep detailed third-party defect evidence and reproductions private until disclosure is authorized. Do not import them into a public repository or issue tracker.
-- At each milestone report changed files, commands actually run, test results, skipped checks, risks, decisions and exact next step. Update STATUS.md. Do not claim native platform validation from cross-compilation.
+- Keep production dependencies in the Go standard library. Do not add a
+  production dependency on logging or telemetry frameworks.
+- Preserve byte acceptance, ownership, synchronization, recovery, native
+  filesystem, and terminal lifecycle contracts. Establish a focused failing
+  regression before correcting a demonstrated defect.
+- Use Go 1.26.12 from the locked Nix flake and `GOTOOLCHAIN=local`. The module
+  minimum is Go 1.26.2. Run `./scripts/verify-all.sh` in the canonical Nix
+  environment; use readonly module mode and do not weaken gates.
+- Keep tests isolated and deterministic. Never run destructive storage tests
+  outside a specifically verified private bounded filesystem.
+- Keep private comparative datasets and security reproductions outside the
+  public repository. Preserve attribution and license notices for any added
+  third-party material.
+- Obtain owner approval before changing public API or architecture contracts,
+  modifying consumer repositories, publishing documentation, or creating a
+  tag or release. Release publication requires separate explicit approval.
+- Report exact revisions, files, executed checks, skips, findings, and
+  remaining limitations. Do not claim native acceptance from cross-compilation.

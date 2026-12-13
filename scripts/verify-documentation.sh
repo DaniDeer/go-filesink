@@ -40,4 +40,8 @@ lychee \
     --root-dir "$ROOT" \
     "${files[@]}"
 
+echo "=== Strict Zensical site build ==="
+
+nix run --no-update-lock-file "path:$ROOT#zensical" -- build --clean --strict
+
 echo "All documentation checks passed."
