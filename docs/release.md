@@ -92,6 +92,7 @@ consumer="$(mktemp -d)"
 proxy_cache="$(mktemp -d)"
 trap 'rm -rf "$consumer" "$proxy_cache"' EXIT
 cd -P "$consumer"
+export GOWORK=off
 
 go mod init example.com/go-filesink-release-check
 go get github.com/DaniDeer/go-filesink@v0.1.0
@@ -135,9 +136,9 @@ GO
 
 go run .
 
-# Check the module proxy separately from the consumer smoke test.
+# Check that the module proxy serves the full archive, not only metadata.
 GOMODCACHE="$proxy_cache" GOPROXY=https://proxy.golang.org GONOPROXY=none \
-  go list -m -json github.com/DaniDeer/go-filesink@v0.1.0
+  go mod download -json github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
 Also inspect the exact tag and GitHub Release URL, and confirm that the
