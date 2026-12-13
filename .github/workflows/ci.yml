@@ -14,9 +14,10 @@ permissions:
 
 concurrency:
   # Main push runs are isolated by commit so rerunning an older push cannot
-  # cancel a newer run that is validating and publishing Pages.
+  # cancel a newer run that is validating and publishing Pages. Dispatch runs
+  # use a separate event group and never cancel an active run.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || 'shared' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   quality:
@@ -57,7 +58,7 @@ jobs:
           retention-days: 14
 
       - name: Upload documentation site
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GO_FILESINK_PAGES_ENABLED == 'true'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: site
@@ -172,7 +173,7 @@ jobs:
 
   deploy-docs:
     name: Deploy GitHub Pages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GO_FILESINK_PAGES_ENABLED == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     # Serialize Pages submissions across main commits. A queued job rechecks
     # current main after it acquires this slot before submitting its artifact.
     concurrency:
