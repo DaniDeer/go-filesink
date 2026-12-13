@@ -239,4 +239,4 @@ required to close this environment-specific gap. The benchmark submodule passed
 smoke invocations passed. `flake.lock` SHA-256 is unchanged at
 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
 
-PR #16 was opened from `gfs-c6-performance`. Initial head `46844967a0d420664bdf020401f0138ee77d86db` triggered workflow `49102022306`; all five checks were queued at the initial submission snapshot. The final documentation update must be validated on its own resulting head before owner review.
+PR #16 implementation candidate `00d42c5fb3259564aba0267a97b14ed21981c937` passed all five hosted checks in workflow `49102324243`. The final status-documentation follow-up must pass its own five checks before owner review.
