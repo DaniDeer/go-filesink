@@ -173,6 +173,11 @@ jobs:
   deploy-docs:
     name: Deploy GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GO_FILESINK_PAGES_ENABLED == 'true'
+    # Serialize Pages submissions across main commits. A queued job rechecks
+    # current main after it acquires this slot before submitting its artifact.
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
     needs:
       - quality
       - native
