@@ -14,15 +14,13 @@ final retention still contend.
 
 C5 local Linux AMD64 validation passed all six canonical gates, the full race
 suite for three repetitions, and a 14-test deterministic focused selection
-for 100 race-enabled repetitions. Coverage is 90.2%. Actual native `ENOSPC`
-was observed for partial append and gzip-stage streaming on the container's
-private 64 MiB tmpfs; both recovered after freeing space. Directory-only
-rotation reservation succeeded at zero free data blocks, so actual rotation
-metadata exhaustion remains unqualified; injected allocation failure tests
-remain separate evidence. Final-head hosted native checks and owner acceptance
-are pending. Process-interruption tests do not establish power-loss
-durability. C6 resource/performance characterization and final owner review
-remain required before Alternative C production acceptance.
+for 100 race-enabled repetitions. Coverage is 90.2%. A separate private
+16 MiB/128-inode tmpfs reproduced native append, gzip-stage and rotation
+metadata `ENOSPC`. The storage-test head passed all five hosted checks in
+workflow `49089950747`. These outcomes qualify the tested systems, not every
+filesystem. Process-interruption tests do not establish power-loss durability.
+C6 resource/performance characterization and final owner review remain
+required before Alternative C production acceptance.
 
 ## Post-merge record — 2026-12-12
 
@@ -218,5 +216,6 @@ reported. The complete canonical run left the bounded-storage opt-in unset,
 so that test skipped by default. A separate opt-in race run on the private
 development-container tmpfs passed append and stage checks and skipped only
 the metadata subtest because that tmpfs has millions of inodes; the bounded
-128-inode run passed all three subtests. The latest hosted result is recorded
-in PR #15.
+128-inode run passed all three subtests. Storage-test head
+`5291ca01d2a614980592bfa67d57b71e59408cee` passed all five hosted checks in
+workflow `49089950747`.

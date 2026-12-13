@@ -10,17 +10,20 @@
   Compatibility, Linux ARM64, Windows AMD64 and macOS ARM64.
 - C5 branch `gfs-c5-correctness-native` starts at that verified main commit.
   PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026` passed all five
-  hosted checks in workflow `49039489679`. This follow-up adds test-only
-  storage qualification and updates acceptance documentation; production Go
-  source, dependencies, Nix tooling, devcontainer and CI remain unchanged.
+  hosted checks in workflow `49039489679`. Storage-test follow-up commit
+  `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five checks in
+  workflow `49089950747`: Canonical Quality Gate, Go 1.26.2 Compatibility,
+  native Linux ARM64, Windows AMD64 and macOS ARM64. Production source,
+  dependencies, Nix tooling, devcontainer and CI remain unchanged.
 - On the actual mounted `/repo` checkout, Nix 2.34.0 / Go 1.26.12
   (`GOTOOLCHAIN=local`, Linux AMD64), 14 deterministic lifecycle, streaming,
   terminal-failure and retention tests passed `go test -race -count=100`.
   The concurrent-progress interruption, structured-logging and lifecycle
   resource regressions passed race x3. The complete race suite passed x3.
-  The six canonical gates passed; coverage is 90.2%, with no skipped tests in
-  the canonical run, zero lint findings, no vulnerabilities reported in
-  native or Windows scan contexts, and 14 Markdown files linted with zero
+  The six canonical gates passed; coverage is 90.2%, with the opt-in bounded
+  storage test skipped by default in the canonical run, zero lint findings,
+  no vulnerabilities reported in native or Windows scan contexts, and 14
+  Markdown files linted with zero
   errors. Local-link validation passed. `flake.lock` SHA-256 is unchanged at
   `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
 - The Linux-only opt-in bounded-storage test requires both a mount path and
@@ -389,10 +392,11 @@ repository, but separate owner approval is required for release publication.
 ## C5 final storage qualification follow-up
 
 - The initially reviewed PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026`
-  passed all five checks in workflow `49039489679`. This follow-up adds the
-  opt-in bounded inode-exhaustion regression and documents the operator's
-  private/disposable mount verification requirement; it needs a fresh hosted
-  workflow on the updated PR head.
+  passed all five checks in workflow `49039489679`. Storage-test follow-up
+  commit `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five checks in
+  workflow `49089950747`: Canonical Quality Gate, Go 1.26.2 Compatibility,
+  native Linux ARM64, Windows AMD64 and macOS ARM64. This is native evidence
+  for those runners, not for all filesystems.
 - The managed Docker daemon was rootless. A separate disposable container
   used the existing pinned image digest with no network, private IPC, a
   read-only root, dropped capabilities, no-new-privileges, 128 MiB memory,

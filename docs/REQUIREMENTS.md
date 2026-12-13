@@ -67,3 +67,8 @@ An opt-in Linux test on the rootless development container's private 64 MiB `/de
 ### C5 bounded-storage follow-up — 2026-12-13
 
 The preceding 64 MiB `/dev/shm` observation was superseded by a separate rootless container with a private 16 MiB tmpfs and an enforced 128-inode count. The opt-in regression observed native rotation-reservation `ENOSPC`, preserved the active identity and archive inventory on both manual and threshold-triggered pre-mutation failure, reported zero accepted bytes for the threshold write, allowed a later append, and successfully rotated, maintained, closed, reopened, and recovered after test-owned filler removal. The same run observed native append and stage `ENOSPC`; the positive append count was 524,288 bytes of 2,097,140. This is filesystem-specific evidence and does not claim that all filesystems fail metadata allocation the same way. The test requires an operator acknowledgment that the mounted tmpfs is private and disposable; capacity and emptiness alone do not prove this.
+
+Storage-test head `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five
+hosted checks in workflow `49089950747`, including native Linux ARM64, Windows
+AMD64 and macOS ARM64. This completes the current C5 hosted matrix; C6 and
+owner acceptance remain outstanding.
