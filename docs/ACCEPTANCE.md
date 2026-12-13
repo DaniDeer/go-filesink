@@ -1,6 +1,6 @@
 # Acceptance test matrix
 
-This matrix tracks the approved GFS-01 contracts and staged C architecture. GFS-03 and GFS-04 cover acquisition and lifecycle. GFS-05 covers raw rotation and recovery. GFS-06 covers explicit retention. GFS-07 covers streaming gzip and recovery. GFS-08 verifies consumer integration and error observation. C1 lifecycle, C2 ownership coordination, C3 finite maintenance/retention and C4 concurrent archive streaming are implemented; C5/C6 and final owner acceptance remain outstanding. Run filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local fault injection. Native tests exercise OS behavior alongside injected failures.
+This matrix tracks the approved GFS-01 contracts and staged C architecture. GFS-03 and GFS-04 cover acquisition and lifecycle. GFS-05 covers raw rotation and recovery. GFS-06 covers explicit retention. GFS-07 covers streaming gzip and recovery. GFS-08 verifies consumer integration and error observation. C1–C4 are merged and accepted. C5 has passed local Linux AMD64 correctness gates on branch `gfs-c5-correctness-native`; final-head hosted native checks and owner review remain pending. C6 and final Alternative C acceptance remain outstanding. Run filesystem-mutating tests in isolated temporary directories using synthetic content. Use a deterministic clock, channel barriers and narrow instance-local fault injection. Native tests exercise OS behavior alongside injected failures.
 
 | Requirement | Cases and pass criteria | First gate |
 | --- | --- | --- |
@@ -122,11 +122,44 @@ remain separate milestones.
 
 | Target requirement | Implemented evidence | Remaining C acceptance | State |
 | --- | --- | --- | --- |
-| C-R01: separate lifecycle admission and active health; zero-value closed `Sink`; `Open` returns a new instance; single-flight `Maintain`; `Close` barrier | Existing lifecycle admission and close-drain tests plus `TestCloseDrainsStreamingMaintenanceAndRejectsQueuedMaintain`. | Preserve semantics under native C5 validation; no cancellation or bounded shutdown guarantee. | C1/C4 implemented locally; hosted C4 checks pending. |
-| C-R02: store-owned active identity and terminal health; active-to-store lock order | Existing identity and lightweight normal-path tests plus C4 interleavings with multiple rotation during streaming. Maintenance validates current identity under `storeMu`; it does not acquire `activeMu` while holding it. | Preserve no reverse lock order and identity checks under native C5 fault tests. | C2/C4 implemented locally; hosted C4 checks pending. |
+| C-R01: separate lifecycle admission and active health; zero-value closed `Sink`; `Open` returns a new instance; single-flight `Maintain`; `Close` barrier | Lifecycle admission, drain, repeated Close and ownership tests; C4 close-during-stream barriers. | No cancellation or bounded shutdown guarantee. | All five hosted C5 checks passed on storage-test head `5291ca0` in workflow `49089950747`; local C5 gates passed. |
+| C-R02: store-owned active identity and terminal health; active-to-store lock order | Identity, reservation and current-identity tests; C4 rotation/scanning interleavings; C5 terminal-rotation-during-stream regressions. | Preserve no reverse lock order and identity checks. | All five hosted C5 checks passed on storage-test head `5291ca0` in workflow `49089950747`; local Linux AMD64 C5 pass. |
 | C-R03: progress during long streaming and measured residual contention | `TestActiveOperationsProgressDuringCompressionAndRecovery` deterministically blocks both stream types and proves Write, Sync and Rotate complete. | C6 will measure normal-write overhead/store wait and write/rotation latency during scans, publication and final retention; no binding latency target. | Stream progress implemented and locally tested; C6 measurement outstanding. |
-| C-R04: live identity reservations, fixed transform work set, conservative recovery and no-replace publication | C2 reservations and C3 `captureMaintenanceWorkSet`, plus C4 rotation/scanning interleavings, identity replacement preservation, finite work-set and exact-byte tests. | Preserve process interruption, no-replace and native handle-sharing contracts in C5. | C4 implemented locally; hosted checks pending. |
-| C-R05: final-inventory retention transaction | C3 policy tests plus `TestFiniteMaintenanceAllowsMultipleRotationsAndRetentionBarrier` and `TestGzipDisabledLaterRawIsRetentionEligibleDuringRecovery` verify newly rotated raw inventory, eligibility barriers and exact bytes after streaming interleavings. | Preserve continuous `storeMu` final transaction and native behavior in C5. A later rotation may overshoot after assessment. | C4 implemented locally; hosted checks pending. |
-| C-R06: terminal failure and independent error outcomes | Existing nonterminal retention tests plus `TestTerminalRotationFailureDuringStreamPreservesEvidenceAndCauses` verify terminal `ErrFailed`, independent stream cause, no later destructive transition and reservation cleanup. | Preserve native causes, evidence and independent cached Close outcomes in C5 fault testing. | C4 implemented locally; hosted checks pending. |
-| C-R07: capacity and storage pressure | Existing tests inject generic I/O errors; GFS-09 records bounded-buffer and sampled-disk observations. | Qualify native disk-full causes and partial accepted writes; bounded isolated ENOSPC for append, rotation, gzip, cleanup and retry. Record logical/physical bytes, staging, handles and quota restoration without exhausting host storage. | Actual ENOSPC qualification outstanding. |
-| C-R08: native correctness, resource ownership and recovery | GFS-10 hosted checks accepted Alternative A on Linux AMD64/ARM64, Windows AMD64 and macOS ARM64. | Run C's race/fault/interruption/resource suite on all four targets, including Windows sharing/read-only cleanup and same-volume hard-link failures. C5 and C6 plus final owner review precede production acceptance. | A accepted; C native acceptance not run. |
+| C-R04: live identity reservations, finite transform work set, conservative recovery and no-replace publication | C2 reservations, C3 finite-set tests, C4 interleavings, C5 `TestCompressionInterruptionAfterConcurrentActiveProgress`; restart recovery twice verifies exact bytes and inventory. | Process interruption does not establish power-loss durability. | All five hosted C5 checks passed on storage-test head `5291ca0` in workflow `49089950747`; local Linux AMD64 pass. |
+| C-R05: final-inventory retention transaction | C3 policy tests and C4 later-raw/retention-barrier tests remain unchanged and pass in the C5 full suite. | Later rotation may temporarily overshoot after final assessment. | All five hosted C5 checks passed on storage-test head `5291ca0` in workflow `49089950747`; local Linux AMD64 pass. |
+| C-R06: terminal failure and independent error outcomes | Existing stream-failure test plus C5 successful-compression/terminal-failure, successful-recovery/terminal-failure, and dual-cause recovery regressions. Evidence and reservation release are asserted. | Native error behavior is qualified for the tested CI fixtures; other filesystem-specific errors remain platform-dependent. | All five hosted C5 checks passed on storage-test head `5291ca0` in workflow `49089950747`; local Linux AMD64 pass. |
+| C-R07: capacity and storage pressure | `TestBoundedStorageExhaustion` on a separate rootless container with a private 16 MiB tmpfs and 128-inode limit observed native `ENOSPC` for positive-prefix append, gzip-stage streaming, and rotation directory allocation. Rotation asserts `errors.Is(syscall.ENOSPC)`, preserved active identity/bytes and archive inventory, zero accepted bytes on threshold rotation, subsequent usable append, and successful retry, maintenance, close and reopen after removing owned inode fillers. | Results qualify this Linux tmpfs configuration only. Other filesystems may fail allocation differently. Cleanup/unlink-specific actual ENOSPC is not separately reproduced. | Actual append, stage and metadata ENOSPC pass on Linux AMD64; not a universal filesystem guarantee. |
+| C-R08: native correctness, resource ownership and recovery | C5 preserves C4 barrier, lifecycle, record-integrity, interruption, ownership and repeated lifecycle tests; Linux local full race suite passed. | C6 and owner review remain required for production acceptance. | All five hosted C5 checks passed on storage-test head `5291ca0` in workflow `49089950747`; native Linux ARM64, Windows AMD64 and macOS ARM64 passed. |
+
+## C5 local evidence snapshot
+
+Executed on the actual mounted implementation checkout for the C5 PR #15
+follow-up candidate: Nix 2.34.0, Go 1.26.12, Linux AMD64,
+`GOTOOLCHAIN=local`. The six-gate command passed. The full race suite passed
+three repetitions. Fourteen deterministic lifecycle, streaming, terminal
+failure and retention tests passed 100 race-enabled repetitions. The
+concurrent-progress subprocess interruption and consumer/resource regressions
+passed three race-enabled repetitions. Coverage is 90.2%. The complete
+six-gate run left the opt-in test disabled, so the bounded-storage test skipped
+by default. A separate race-enabled opt-in run on the verified private
+development-container `/dev/shm` passed append and stage exhaustion; its
+metadata subtest skipped because that tmpfs has millions of inodes and must
+not be exhausted. The dedicated metadata test passed on the 128-inode mount
+described in `STATUS.md`. The initial C5 PR head and the storage-test follow-up
+passed all five hosted checks; the follow-up result is workflow `49089950747`
+on commit `5291ca01d2a614980592bfa67d57b71e59408cee`.
+
+## Bounded-storage test operator contract
+
+The opt-in test defaults to skipped. It accepts only the reviewed mount paths
+`/dev/shm` and `/bounded`. Setting `GO_FILESINK_C5_BOUNDED_TMPFS` is
+destructive to free capacity on that mount.
+The operator must independently verify a private, disposable tmpfs mount;
+capacity and emptiness alone do not prove isolation. The test requires the
+explicit acknowledgment `GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK=private-disposable-verified`.
+Set `GO_FILESINK_C5_BOUNDED_TMPFS_INODES` only when the mount's actual inode
+limit has been verified; the test refuses limits above 1,024 and bounds
+filler creation by that limit. The accepted test run used a separate
+nonprivileged, network-isolated container, private IPC, a read-only root,
+16 MiB tmpfs with 128 inodes, 128 MiB memory, one CPU and 32 processes. The
+test-owned tmpfs started empty and was verified empty after cleanup.

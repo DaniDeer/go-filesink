@@ -1,7 +1,7 @@
 # Roadmap
 
-Each phase requires owner authorization; C4 is currently in implementation. Use the
-[acceptance matrix](ACCEPTANCE.md) as the test backlog. Record exact revisions,
+Each phase requires owner authorization; C5 is at local acceptance review. Use
+the [acceptance matrix](ACCEPTANCE.md) as the test backlog. Record exact revisions,
 commands, outcomes, skips and remaining limitations at every gate. Alternative
 A remains the production implementation until C1–C6 and final owner review are
 complete.
@@ -22,14 +22,25 @@ complete.
 | C1 | Add lifecycle admission and Close barrier while retaining full operation serialization. Preserve the zero-value closed `Sink`. | Race-tested admission and shutdown barriers; rejected queued `Maintain` performs no filesystem I/O. Merged and accepted on main after all five hosted checks passed. C1 retains one serialization lock and has no reservation subsystem. |
 | C2 | Add archive/store synchronization, ownership, identity coordination, reservations and failure publication while retaining full operation serialization. | Merged in PR #12; accepted head `4fb3249d88791d5424bc969238de8817ec6ebe73`, tree `48dee5bb8b0e72b3f77d6b18a552435b4d0ad815`; all five hosted checks passed. No C4 streaming progress was introduced. |
 | C3 | Add finite maintenance work sets, final-inventory retention, approved eligibility rules and `ErrRetentionUnsatisfied`, initially retaining full operation serialization. | Merged in PR #13 at `69b69307690f65ab73f15b99661f44290ce509ed`, tree `ba0a818814c5106aa296293413cf0b428180fdbc`; all five hosted checks passed. Merged main is `c0e5121baeb6df3a8e174266b259cff582645777`; merged-main workflow 49027575153 passed all five checks. |
-| C4 | Activate concurrent maintenance by moving long compression and raw/gzip recovery-comparison streaming outside operation locks. | Channel barriers prove Write/Sync/Rotate progress during blocked streams; reservations protect live artifacts; exact bytes, identity, terminal states and retention contracts remain correct. Current branch `gfs-c4-concurrent-maintenance`; local six-gate and repeated race acceptance plus hosted native checks are required before owner review. |
-| C5 | Complete correctness, security, ownership, recovery, interruption, race and native-platform acceptance. | Full race/fault suite, bounded isolated ENOSPC, every process-interruption boundary twice, and Linux AMD64/ARM64, Windows AMD64, macOS ARM64 pass. C remains unaccepted for production until C6 and final owner review. Requires separate authorization. |
+| C4 | Activate concurrent maintenance by moving long compression and raw/gzip recovery-comparison streaming outside operation locks. | Merged PR #14 at `5131e7215f85bbae7f7521157a64a224537e18b9`, tree `a88f74b858bef8f7fc4e911a16a15c74ec4e67de`; all five PR checks and merged-main workflow `49035522937` passed. |
+| C5 | Complete correctness, security, ownership, recovery, interruption, race and native-platform acceptance. | Initial PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026` passed all five checks in workflow `49039489679`. Storage-test follow-up `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five in workflow `49089950747`. Actual bounded metadata `ENOSPC` was reproduced on a private 16 MiB/128-inode tmpfs. Alternative C remains unaccepted until C5, C6 and final owner review. |
 | C6 | Characterize candidate C against Alternative A for performance and resource use. | Reproducible normal-write overhead, store-lock wait, retention-related write/rotation latency, compression/recovery, backlog, temporary storage and bounded multi-sink contention. Owner evaluates results; no numerical target is invented here. C5 and C6 plus final owner review are required before C is accepted for production. Requires separate authorization. |
 | GFS-E04 | Consumer Integration Design before GFS-11. Design only; do not modify go-logx. | Record exact go-logx consumer baseline; buffering/durability policy; caller-owned maintenance scheduling and retry; diagnostics separate from failed handler invocations; managed sink sync/shutdown; legacy archive migration; and whether a future observation API is justified. Not started; requires separate authorization. |
 | GFS-11 | Separately approved go-logx integration after C acceptance and E04 review. | Preserve factory signature, zero-sink behavior, independent levels and static enrichment. Validate cleanup reporting and migration inputs with native and integrated regressions before removing the old dependency. Not started. |
 
 ## Recommended next task
 
-C4 is the current implementation milestone. After local gates and hosted native
-checks pass, stop at owner review before beginning C5. GFS-E04 must be completed
-and reviewed before GFS-11. Release publication remains separately approved.
+C5 is at owner review after final-head hosted checks complete. If accepted, C6
+requires separate authorization and remains limited to characterization, not
+optimization. GFS-E04 must be completed and reviewed before GFS-11. Release
+publication remains separately approved.
+
+## C5 bounded-storage follow-up — 2026-12-13
+
+The initial C5 row's metadata-exhaustion limitation was closed by a real
+Linux test in a separate private tmpfs (16 MiB, 128 inodes). Actual native
+rotation allocation `ENOSPC`, append partial-write `ENOSPC`, and gzip-stage
+`ENOSPC` passed with recovery after releasing only test-owned fillers.
+Storage-test head `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five
+hosted checks in workflow `49089950747`. The existing final owner review
+remains the stop point; C6 has not started.

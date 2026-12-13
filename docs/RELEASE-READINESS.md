@@ -1,5 +1,27 @@
 # GFS-10 standalone release acceptance
 
+## C4/C5 current architecture qualification
+
+The platform tables below preserve GFS-10 / Alternative A history. C4 later
+merged Alternative C streaming concurrency in PR #14 at
+`5131e7215f85bbae7f7521157a64a224537e18b9`; the merged tree matches
+`a88f74b858bef8f7fc4e911a16a15c74ec4e67de`, and merged-main workflow
+`49035522937` passed all five checks. Therefore the historical statement that
+maintenance holds up writers for the entire duration describes the pre-C4
+baseline only. Under C4, writers can progress during long compression and
+recovery-comparison streams, while setup, scans, publication, cleanup and
+final retention still contend.
+
+C5 local Linux AMD64 validation passed all six canonical gates, the full race
+suite for three repetitions, and a 14-test deterministic focused selection
+for 100 race-enabled repetitions. Coverage is 90.2%. A separate private
+16 MiB/128-inode tmpfs reproduced native append, gzip-stage and rotation
+metadata `ENOSPC`. The storage-test head passed all five hosted checks in
+workflow `49089950747`. These outcomes qualify the tested systems, not every
+filesystem. Process-interruption tests do not establish power-loss durability.
+C6 resource/performance characterization and final owner review remain
+required before Alternative C production acceptance.
+
 ## Post-merge record — 2026-12-12
 
 GFS-10 PR #8 was merged from approved head
@@ -164,3 +186,36 @@ race repetitions. The HTML, summary and profile are generated in
 `dist/coverage`. Verify the exact candidate SHA and checkout tree in the
 hosted run, review skips and findings, and compare coverage with the 90%
 release target.
+
+## C5 bounded-storage follow-up — 2026-12-13
+
+This update supersedes the earlier C5 note above that actual rotation
+metadata exhaustion remained unqualified. A separate nonprivileged rootless
+container used private IPC, no network, a read-only root, a 128 MiB memory
+limit, one CPU, a 32-process limit, and a private 16 MiB tmpfs with 128
+inodes. `docker inspect`, `statfs` and `/proc/self/mountinfo` were checked
+before the test. The regression consumed only its bounded inode allotment and
+observed native `ENOSPC` on rotation namespace allocation. It verified manual
+and threshold-triggered pre-mutation failures, unchanged active identity,
+bytes and archive inventory, zero accepted threshold-write bytes, later append
+usability, and successful retry, maintenance, Close and reopen after removing
+test-owned fillers. The tmpfs was restored to full capacity and 127/128 free
+inodes; the test container and temporary binary were removed.
+
+The same isolated run observed actual append ENOSPC after a positive 524,288
+byte prefix of 2,097,140 bytes and stage-compression ENOSPC on deterministic
+incompressible input, followed by successful retry. These are native Linux
+observations on the specified tmpfs, not guarantees about allocation behavior
+on other filesystems. Cleanup/unlink-specific actual ENOSPC remains
+unqualified. The opt-in test requires an explicit operator acknowledgment of
+private, disposable tmpfs isolation; an empty mount or capacity value alone
+does not prove isolation. The test still skips by default. The six canonical
+gates passed on the mounted Linux AMD64 checkout with Nix 2.34.0 / Go
+1.26.12; coverage was 90.2%, with zero lint findings and no vulnerabilities
+reported. The complete canonical run left the bounded-storage opt-in unset,
+so that test skipped by default. A separate opt-in race run on the private
+development-container tmpfs passed append and stage checks and skipped only
+the metadata subtest because that tmpfs has millions of inodes; the bounded
+128-inode run passed all three subtests. Storage-test head
+`5291ca01d2a614980592bfa67d57b71e59408cee` passed all five hosted checks in
+workflow `49089950747`.

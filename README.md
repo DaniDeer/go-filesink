@@ -36,6 +36,14 @@ acceptance and C6 performance characterization remain open. See the
 [concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md) for the
 implemented boundaries and remaining acceptance requirements.
 
+C4 has merged and passed all five hosted checks. The initial C5 PR head passed
+all five hosted checks. The storage-qualification follow-up at
+`5291ca01d2a614980592bfa67d57b71e59408cee` also passed all five hosted checks
+in workflow `49089950747`. It covers actual append, compression-stage, and
+rotation metadata exhaustion in bounded private tmpfs tests. See the
+[acceptance matrix](docs/ACCEPTANCE.md) for the operator safety contract and
+current evidence.
+
 Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
 call `Rotate` explicitly. A write larger than the threshold can occupy an
 entire segment. Archives are published as raw files under the sibling

@@ -1,4 +1,91 @@
-# Status — 2026-12-12
+# Status — 2026-12-13
+
+## C5 correctness acceptance — local evidence
+
+- C4 was merged through PR #14. Accepted head
+  `5131e7215f85bbae7f7521157a64a224537e18b9` has tree
+  `a88f74b858bef8f7fc4e911a16a15c74ec4e67de`; main merge commit is
+  `b58f5cda2feaf03ffc1a486388d689d5d513e3fe` with the same tree. Merged-main
+  workflow `49035522937` passed Canonical Quality Gate, Go 1.26.2
+  Compatibility, Linux ARM64, Windows AMD64 and macOS ARM64.
+- C5 branch `gfs-c5-correctness-native` starts at that verified main commit.
+  PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026` passed all five
+  hosted checks in workflow `49039489679`. Storage-test follow-up commit
+  `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five checks in
+  workflow `49089950747`: Canonical Quality Gate, Go 1.26.2 Compatibility,
+  native Linux ARM64, Windows AMD64 and macOS ARM64. Production source,
+  dependencies, Nix tooling, devcontainer and CI remain unchanged.
+- On the actual mounted `/repo` checkout, Nix 2.34.0 / Go 1.26.12
+  (`GOTOOLCHAIN=local`, Linux AMD64), 14 deterministic lifecycle, streaming,
+  terminal-failure and retention tests passed `go test -race -count=100`.
+  The concurrent-progress interruption, structured-logging and lifecycle
+  resource regressions passed race x3. The complete race suite passed x3.
+  The six canonical gates passed; coverage is 90.2%, with the opt-in bounded
+  storage test skipped by default in the canonical run, zero lint findings,
+  no vulnerabilities reported in native or Windows scan contexts, and 14
+  Markdown files linted with zero
+  errors. Local-link validation passed. `flake.lock` SHA-256 is unchanged at
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- The Linux-only opt-in bounded-storage test requires both a mount path and
+  `GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK=private-disposable-verified`.
+  Capacity and emptiness are not proof of isolation; the operator must
+  independently verify the mount is private and disposable. The canonical
+  run used the existing development container's private 64 MiB `/dev/shm`
+  tmpfs for append and stage cases. It verified and restored all free space.
+  The test requires the explicit acknowledgment and skips the metadata
+  subtest unless a small verified inode count is supplied.
+- Actual bounded metadata exhaustion passed in a separate rootless container
+  using the same pinned image digest, `--network none`, private IPC,
+  `Privileged=false`, dropped capabilities, no-new-privileges, read-only root,
+  128 MiB memory, one CPU, 32-process limit, and a private tmpfs mounted at
+  `/bounded` with `size=16m,nr_inodes=128`. Before execution,
+  `docker inspect`, `statfs` and `/proc/self/mountinfo` confirmed those limits;
+  the mount started empty with 127/128 inodes free. A 128-inode bounded filler
+  created 120 owned files to reach zero free inodes. Manual rotation returned
+  native `ENOSPC` through `errors.Is`, did not set `ErrFailed`, and preserved
+  active file identity/bytes plus the existing archive inventory. A
+  threshold-triggered write returned zero bytes with native `ENOSPC` and
+  preserved the same evidence. An append remained usable. Removing only the
+  test-owned fillers allowed rotation, maintenance, Close, reopen, maintenance
+  and Close to succeed with exact archive bytes and inventory. The tmpfs
+  returned to 127/128 free inodes and all 16 MiB free; the container and
+  temporary test binary were removed.
+- The actual partial append accepted a positive prefix: **524,288 of
+  2,097,140 bytes** before native `ENOSPC`; the test checks and logs the
+  positive count and exact accepted-prefix bytes. The deterministic 4 MiB
+  incompressible archive also produced native stage `ENOSPC`, preserved raw
+  bytes, and compressed successfully after filler removal. These results
+  qualify the tested Linux tmpfs only. Cleanup/unlink-specific actual ENOSPC
+  and behavior on other filesystem families remain unqualified; injected
+  rotation and cleanup failures remain separate evidence.
+- `TestTerminalRotationFailureDuringSuccessfulCompression` verifies no
+  publication or cleanup after a successful stream when terminal failure is
+  published. The recovery-comparison cases verify exact comparison can finish
+  before terminal failure and that independent terminal and read errors stay
+  discoverable. `TestCompressionInterruptionAfterConcurrentActiveProgress`
+  interrupts after Write, Sync and Rotate progress during streaming; two
+  subsequent reopen/Maintain cycles verify active bytes, archive bytes,
+  inventory and completed archive identity. The result is process-interruption
+  evidence only; it does not claim power-loss durability.
+- The first quality-gate attempt found gosec issues only in test harness code;
+  path and conversion checks were narrowed, the child executable was pinned to
+  `os.Executable`, and deterministic non-compressible fixture bytes replaced
+  `math/rand`. The rerun passed the full code/security gates. No production
+  defect was demonstrated and no production implementation was changed.
+- Review of C4/C5 blocking tests found the stream barriers use `t.Cleanup` to
+  release channels, shared `awaitSignal`/`awaitValue` helpers with 5-second
+  test watchdogs, and subprocess interruption tests with 30-second contexts.
+  The new inode fixture has a 1,024-entry hard cap, registers filler and
+  directory cleanup before exhaustion, and limits the executed configuration
+  to 128 inodes. No arbitrary sleeps or production timeout guarantees were
+  added.
+- Workflow `49039159112` was triggered on PR #15 head
+  `54eee3424ce6d41ade10f286b14beb33a545d68d`. At the latest check, Canonical
+  Quality Gate, Go 1.26.2 Compatibility and Windows AMD64 were in progress;
+  Linux ARM64 and macOS ARM64 were queued. No final-head hosted result is
+  claimed yet. Native runtime behavior is only locally exercised on Linux
+  AMD64. C6 and final owner review remain separate requirements before
+  Alternative C production acceptance.
 
 ## Verified main and licensing
 
@@ -293,9 +380,55 @@ repository, but separate owner approval is required for release publication.
   Markdown files had 0 lint errors and local links had 89 OK, 0 errors and 13
   excluded. `flake.lock` SHA-256 remained
   `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-- C4 retains contention during scans, setup, publication, cleanup and final
+- At the C4 local checkpoint, hosted checks were pending. PR #14 subsequently
+  passed all five checks and merged to main; the new C5 record above reports
+  the merged-main workflow. C4 retains contention during scans, setup, publication, cleanup and final
   retention. It makes no fairness, cancellation, bounded-latency, bounded
   shutdown, continuous-quota or power-loss claim. C5 native/resource
   acceptance and C6 characterization remain outstanding. Local execution is
   Linux AMD64 only; Windows AMD64, Linux ARM64 and macOS ARM64 require hosted
-  validation. Hosted C4 checks are pending.
+  validation for this branch's C5 checks.
+
+## C5 final storage qualification follow-up
+
+- The initially reviewed PR #15 head `8c910f247b7217efc3a8b71c026c610ad8190026`
+  passed all five checks in workflow `49039489679`. Storage-test follow-up
+  commit `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five checks in
+  workflow `49089950747`: Canonical Quality Gate, Go 1.26.2 Compatibility,
+  native Linux ARM64, Windows AMD64 and macOS ARM64. This is native evidence
+  for those runners, not for all filesystems.
+- The managed Docker daemon was rootless. A separate disposable container
+  used the existing pinned image digest with no network, private IPC, a
+  read-only root, dropped capabilities, no-new-privileges, 128 MiB memory,
+  one CPU, a 32-process limit, and private `/bounded` tmpfs at 16 MiB and 128
+  inodes. Before testing, `docker inspect` reported `Privileged=false` and
+  the expected isolation/resource settings; `statfs` showed 4,096 free
+  4-KiB blocks and 127/128 free inodes; `/proc/self/mountinfo` confirmed
+  `size=16384k,nr_inodes=128`. The mount was empty before and after the test.
+- The complete `TestBoundedStorageExhaustion` run in that container passed:
+  native append `ENOSPC` accepted 524,288 of 2,097,140 bytes and verified the
+  exact accepted prefix; gzip-stage `ENOSPC` preserved raw data and succeeded
+  after release; metadata exhaustion created 120 test-owned filler files and
+  produced native rotation `ENOSPC`. Both manual and threshold-triggered
+  rotation failures preserved active identity/bytes and archive inventory;
+  the threshold write accepted zero bytes. A later append remained usable.
+  Releasing fillers permitted rotation, Maintain, Close, reopen, Maintain and
+  Close with exact archive contents. Container and binary were removed.
+- The six canonical gates passed on the actual mounted checkout with Nix
+  2.34.0 / Go 1.26.12 / Linux AMD64 / `GOTOOLCHAIN=local`, using
+  `nix develop --no-update-lock-file path:/repo# --command
+  ./scripts/verify-all.sh`. Coverage is 90.2%. Infrastructure, formatting,
+  code, race/coverage, security and documentation gates passed; lint found
+  zero issues; native and Windows-context vulnerability checks found none;
+  14 Markdown files had zero errors and local links had 92 OK, zero errors.
+  The opt-in bounded-storage test was unset and skipped by default in this
+  complete run. A separate race-enabled opt-in run on the private development
+  `/dev/shm` passed append and stage checks and skipped the metadata subtest
+  because it has millions of inodes; metadata passed separately in the
+  128-inode container. `flake.lock` SHA-256 remains
+  `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+- The blocking-test review found channel barriers register cleanup release
+  functions; shared waits have 5-second watchdogs and subprocess interruptions
+  use 30-second contexts. Inode filler creation is capped at 1,024 entries
+  and only executed with a verified 128-inode tmpfs. No arbitrary sleeps or
+  production changes were introduced.
