@@ -168,3 +168,5 @@ The full private report, tables, raw JSONL, environment record, manifest and che
 **C6 measurement recommendation:** PASS with the inventory/backlog limitation documented, subject to owner review of practical consumer latency needs. This is not final Alternative C acceptance. The 90% coverage target remains release-facing; the C6 documentation and benchmark changes add no production code or tests.
 
 The final local C6 candidate had 90.9% statement coverage. Infrastructure, formatting, static analysis and race/coverage gates passed; documentation lint and local links passed. The full local gate was blocked at vulnerability database fetch by a proxy connection timeout, with TLS verification intact. The hosted canonical gate remains required.
+
+PR #16 was opened at `46844967a0d420664bdf020401f0138ee77d86db`; workflow `49102022306` initially queued all five hosted checks. The final submitted head is subject to its own complete hosted run.
