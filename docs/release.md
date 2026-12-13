@@ -89,7 +89,8 @@ main module being requested:
 ```sh
 set -eu
 consumer="$(mktemp -d)"
-trap 'rm -rf "$consumer"' EXIT
+proxy_cache="$(mktemp -d)"
+trap 'rm -rf "$consumer" "$proxy_cache"' EXIT
 cd "$consumer"
 
 go mod init example.com/go-filesink-release-check
@@ -135,7 +136,8 @@ GO
 go run .
 
 # Check the module proxy separately from the consumer smoke test.
-GOPROXY=https://proxy.golang.org go list -m -json github.com/DaniDeer/go-filesink@v0.1.0
+GOMODCACHE="$proxy_cache" GOPROXY=https://proxy.golang.org \
+  go list -m -json github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
 Also inspect the exact tag and GitHub Release URL, and confirm that the
