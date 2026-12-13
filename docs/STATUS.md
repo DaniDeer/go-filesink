@@ -1,5 +1,29 @@
 # Status — 2026-12-13
 
+## Current standalone architecture acceptance
+
+The owner accepted C6 and selected Alternative C as the final standalone
+go-filesink architecture on 2026-12-13, within the qualification scope in
+`docs/ACCEPTANCE.md`. C6 PR #16 head
+`eeb6eea2bfd05f41a48e8899db6dff3725a5bc35` passed all five hosted checks in
+workflow `49102557891`; it merged as `15f551e64a3d0dbb89eed1273c2b038e5db2adfa`
+with tree `447180aab3f61197ff8fffcf1f9d14d02dc74a61`. Merged-main workflow
+`49103380706` passed all five checks. Local vulnerability-feed access timed
+out through the configured proxy, with TLS verification intact; hosted
+canonical validation passed. This does not qualify native performance beyond
+Linux AMD64 or establish bounded latency, fairness, a continuous storage
+quota, power-loss durability, or a bounded shutdown time. The high-backlog
+inventory/reservation scan cost remains documented. Consumer integration and
+consumer production acceptance are separate from standalone acceptance.
+
+GFS-E04 consumer integration design is authorized and in progress. The exact
+verified go-logx main baseline is commit
+`3036ba971ee451dda34093f9a50685118740b299`, tree
+`10243d142a82d1b7fa423e9febab8ca75c98bf44`; it follows the lifecycle and
+diagnostics baseline `bb50e98` with MIT license commit `3036ba9`. No go-logx
+source is modified by this task. GFS-11 remains unstarted; release publication
+is separately authorized.
+
 ## C5 correctness acceptance — local evidence
 
 - C4 was merged through PR #14. Accepted head
@@ -445,5 +469,5 @@ repository, but separate owner approval is required for release publication.
 - High archive-count and transformation scans are the main measured limitation: C showed materially higher single-run pass time as inventories and work sets grew. Avoid large archive backlogs; profile before proposing changes. Detailed comparative values remain in the private report.
 - Producer-free 100 MiB streaming in fresh processes retained about 2–3.5 MiB live heap, with process high-water RSS around 8–9 MiB in tested cases. The measurement does not cover kernel cache or establish a universal total-memory bound. Temporary disk needs include simultaneous raw and gzip stage; incompressible 100 MiB data requires about 100 MiB stage space in addition to raw and concurrent active writes.
 - The full private report, raw JSONL, environment, manifest and checksums remain at `/workspace/gfsc6-private` and are not committed. Public summary and methodology are in `docs/CHARACTERIZATION.md`; a reproducible Linux harness is in `benchmarks/c6`. Historical exploratory runs remain retained and labeled superseded.
-- C6 measurement recommendation: **PASS with the high-backlog scan limitation documented**, subject to owner review. Final Alternative C acceptance remains an owner decision. Phase-specific final-retention latency, native performance on Windows/macOS/ARM64 and long-term backlog convergence remain unmeasured. No power-loss durability claim.
-- Local validation on this C6 candidate: infrastructure, formatting, static analysis, and race/coverage tests passed; the race suite had no failures and coverage was 90.9%. The opt-in bounded-storage test skipped by default. Documentation lint/local links passed separately. The six-gate wrapper reached security verification but `govulncheck` could not fetch `https://vuln.go.dev/index/modules.json.gz` through the configured proxy (`172.31.5.45:8080` connection timed out); a direct security-gate retry failed the same way. TLS verification was not disabled. Therefore the local six-gate run is incomplete, not locally green. The benchmark submodule passed `go test -mod=readonly ./...` and `go vet -mod=readonly ./...`; current and Alternative A harness smoke runs passed. `git diff --check` passed, and `flake.lock` SHA-256 remains `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. No production source, dependencies, Nix tooling, devcontainer or CI files changed. PR #16 implementation candidate `00d42c5fb3259564aba0267a97b14ed21981c937` passed all five hosted checks in workflow `49102324243`: Canonical Quality Gate, Go 1.26.2 Compatibility, Linux ARM64, Windows AMD64 and macOS ARM64. This status/acceptance documentation-only update is the final follow-up and must pass its own five hosted checks.
+- C6 and standalone Alternative C acceptance: **ACCEPTED by the owner on 2026-12-13**, within the scope in `docs/ACCEPTANCE.md`. The high-backlog scan limitation remains documented. Phase-specific final-retention latency, native performance on Windows/macOS/ARM64 and long-term backlog convergence remain unmeasured. No power-loss durability claim.
+- Local validation on this C6 candidate: infrastructure, formatting, static analysis, and race/coverage tests passed; the race suite had no failures and coverage was 90.9%. The opt-in bounded-storage test skipped by default. Documentation lint/local links passed separately. The six-gate wrapper reached security verification but `govulncheck` could not fetch `https://vuln.go.dev/index/modules.json.gz` through the configured proxy (`172.31.5.45:8080` connection timed out); a direct security-gate retry failed the same way. TLS verification was not disabled. Therefore the local six-gate run is incomplete, not locally green. The benchmark submodule passed `go test -mod=readonly ./...` and `go vet -mod=readonly ./...`; current and Alternative A harness smoke runs passed. `git diff --check` passed, and `flake.lock` SHA-256 remains `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. No production source, dependencies, Nix tooling, devcontainer or CI files changed. PR #16 final head `eeb6eea2bfd05f41a48e8899db6dff3725a5bc35` passed all five hosted checks in workflow `49102557891`; it merged as `15f551e64a3d0dbb89eed1273c2b038e5db2adfa` and merged-main workflow `49103380706` passed all five. The local security gate was incomplete because the vulnerability feed timed out through the configured proxy, with TLS verification intact. The hosted canonical gate passed.

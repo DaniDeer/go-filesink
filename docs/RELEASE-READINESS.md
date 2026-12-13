@@ -19,8 +19,7 @@ for 100 race-enabled repetitions. Coverage is 90.2%. A separate private
 metadata `ENOSPC`. The storage-test head passed all five hosted checks in
 workflow `49089950747`. These outcomes qualify the tested systems, not every
 filesystem. Process-interruption tests do not establish power-loss durability.
-C6 resource/performance characterization and final owner review remain
-required before Alternative C production acceptance.
+C6 resource/performance characterization and final owner review are complete. The owner accepted Alternative C for standalone use within the documented qualification scope; this does not establish consumer integration or authorize release publication.
 
 ## Post-merge record — 2026-12-12
 
@@ -224,9 +223,9 @@ workflow `49089950747`.
 
 C5 baseline is accepted at tree `4900966039988e84be56fc2e9ee88d0a1fd8534f`; PR #15 hosted workflow `49090742272` passed all five checks. C6 measured Alternative A (`1967302ef97bb96c71a90aa9104a32a60843f774`) against Alternative C on the same Linux AMD64/Nix 2.34.0/Go 1.26.12 runtime. The complete private report and checksums are retained at `/workspace/gfsc6-private`; public scope/results are summarized in `docs/CHARACTERIZATION.md`, and the repeatable standard-library harness is in `benchmarks/c6`.
 
-Evidence shows materially better write progress during long compression/recovery streaming under C, mixed normal-write overhead, and higher repeated inventory/reservation scan cost at large archive counts. Record/archive integrity checks passed in exercised workloads. Producer-free streaming heap stayed in the low single-digit MiB range for 8–100 MiB fixtures, with process RSS around 5–9 MiB in this environment. A high archive backlog is the main documented operational limitation; no numeric latency target has been approved. The C6 recommendation is **PASS with this limitation documented**, pending owner review. C5 hosted acceptance is not a substitute for C6 hosted checks: all five checks are required on the final C6 PR head.
+Evidence shows materially better write progress during long compression/recovery streaming under C, mixed normal-write overhead, and higher repeated inventory/reservation scan cost at large archive counts. Record/archive integrity checks passed in exercised workloads. Producer-free streaming heap stayed in the low single-digit MiB range for 8–100 MiB fixtures, with process RSS around 5–9 MiB in this environment. A high archive backlog is the main documented operational limitation; no numeric latency target has been approved. C6 and standalone Alternative C are accepted by the owner within this scope. All five hosted checks passed on final PR #16 head `eeb6eea2bfd05f41a48e8899db6dff3725a5bc35` in workflow `49102557891`; the merged-main run `49103380706` also passed. This is not consumer-specific performance acceptance.
 
-Final Alternative C production acceptance remains pending owner decision. No release or tag is authorized. Power-loss durability, phase-specific final-retention latency, native non-Linux performance, and sustained multi-hour backlog convergence are not established by this campaign.
+Final standalone Alternative C acceptance was granted by the owner on 2026-12-13. No release or tag is authorized. Power-loss durability, phase-specific final-retention latency, native non-Linux performance, and sustained multi-hour backlog convergence are not established by this campaign. Consumer integration and production acceptance remain outstanding.
 
 Local C6 verification on the submitted candidate passed infrastructure, Go
 format/import checks, static analysis, race/coverage tests (90.9% coverage),
@@ -239,4 +238,4 @@ required to close this environment-specific gap. The benchmark submodule passed
 smoke invocations passed. `flake.lock` SHA-256 is unchanged at
 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
 
-PR #16 implementation candidate `00d42c5fb3259564aba0267a97b14ed21981c937` passed all five hosted checks in workflow `49102324243`. The final status-documentation follow-up must pass its own five checks before owner review.
+PR #16 final head `eeb6eea2bfd05f41a48e8899db6dff3725a5bc35` passed all five hosted checks in workflow `49102557891`; it merged as `15f551e64a3d0dbb89eed1273c2b038e5db2adfa` and merged-main workflow `49103380706` passed all five. The local security gate could not download the vulnerability index through the configured proxy, with TLS verification intact. The hosted canonical gate passed. No tag or release is authorized by standalone architecture acceptance.
