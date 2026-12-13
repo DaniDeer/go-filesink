@@ -1,155 +1,109 @@
 # go-filesink
 
-A Go file sink with explicit file ownership and byte acceptance. The core
-supports regular-file append, exclusive creation, synchronization, size-based
-and manual rotation, and concurrency-safe close. Call `Open` with
-`Config{Filename: path}` to acquire the active file immediately. On failure it
-returns a nil sink and an error. Use an existing, trusted local parent
-directory and a regular active file. Assign one owner across path aliases and
-leave directory mutations to that owner. Existing active bytes are preserved
-and new files are created exclusively. On Windows, use a drive-letter path
-and provide appropriate inherited ACLs.
+[![CI](https://github.com/DaniDeer/go-filesink/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DaniDeer/go-filesink/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/DaniDeer/go-filesink.svg)](https://pkg.go.dev/github.com/DaniDeer/go-filesink)
+[![MIT License](https://img.shields.io/github/license/DaniDeer/go-filesink)](LICENSE)
 
-## Concurrency status
+An explicitly managed rotating file writer for Go. It provides accurate
+`io.Writer` byte counts, owned-file lifecycle, no-replace rotation, and
+caller-scheduled archive compression and retention. Production code uses only
+the Go standard library.
 
-The lifecycle gate admits operations only while the sink is open, tracks
-in-flight calls, makes `Maintain` single-flight, and makes `Close` wait for
-admitted work before releasing the active handle. The zero-value sink remains
-closed, and a closed instance is never reopened. C2 separates active-file and
-archive/store ownership. C3 adds a finite maintenance work set and a separately
-validated final-inventory retention transaction. In C4, `Write`, `Sync` and
-the complete `Rotate` transaction serialize through the active lock; they
-acquire the store lock second when needed. `Maintain` remains synchronous and
-single-flight, but releases both operation locks during long archive streaming
-after reserving and opening verified files under the store lock. It reacquires
-the store lock to validate and publish or recover.
+## Install
 
-The store lock owns active-file identity and terminal health, archive-root and
-marker identities, sequence allocation, and live transformation reservations.
-Scans recognize matching live reservations, including a streaming stage whose
-size and modification time may change while its file identity remains stable.
-Rotations during streaming are included in final retention accounting but do
-not extend the pass's finite transformation set. Setup, inventory scans,
-publication, cleanup and final retention still contend on operation locks;
-C4 does not promise lock-free operation or bounded latency. C5 native/resource
-acceptance and C6 performance characterization remain open. See the
-[concurrent maintenance architecture](docs/CONCURRENT-MAINTENANCE.md) for the
-implemented boundaries and remaining acceptance requirements.
-
-C4 has merged and passed all five hosted checks. The initial C5 PR head passed
-all five hosted checks. The storage-qualification follow-up at
-`5291ca01d2a614980592bfa67d57b71e59408cee` also passed all five hosted checks
-in workflow `49089950747`. It covers actual append, compression-stage, and
-rotation metadata exhaustion in bounded private tmpfs tests. See the
-[acceptance matrix](docs/ACCEPTANCE.md) for the operator safety contract and
-current evidence.
-
-Set `Config.MaxBytes` to rotate before a write crosses the size threshold, or
-call `Rotate` explicitly. A write larger than the threshold can occupy an
-entire segment. Archives are published as raw files under the sibling
-`.<basename>.filesink` directory. Rotation requires a representable archive
-directory and same-filesystem hard-link support. A valid active file can
-still be opened when its archive directory name exceeds the component limit.
-If the archive directory cannot be represented, a nonempty rotation fails
-before changing the active file. With automatic rotation enabled, the
-triggering write returns zero bytes and the error. Writes that fit the
-current segment can still proceed.
-
-Configure `Config.Retention` to limit archive count, age, or bytes. Enable
-`Config.Gzip` to compress raw archives. Call `Maintain` explicitly to recover
-interrupted compression, compress eligible raw archives from its initial
-identity work set, and apply retention to a separately validated final
-inventory. It does not chase later raw archives into the transform set. Raw
-archives outside that set still count toward enabled limits; with gzip enabled
-they are not eligible for deletion until successfully compressed. If required
-deletions are blocked by such an archive, `Maintain` returns an error matching
-`ErrRetentionUnsatisfied` without terminally failing the sink. Age eligibility
-uses each rotation timestamp independently of sequence and is processed first;
-count and logical-byte limits then keep the newest sequence suffix. Gzip-disabled
-raw archives are ordinarily eligible. Those limits apply after maintenance,
-not as a hard disk quota. Reserve space for the raw archive and the full staged
-gzip output during compression. A slow or full filesystem can delay maintenance
-and retain more data than the configured limits.
-
-Compression streams into an exclusive staging file and publishes a complete
-gzip member by a no-replace hard link. Recovery checks published bytes against
-surviving raw data before discarding the raw name. The recovery guarantee
-covers process interruption with the OS running.
-
-Use a local filesystem with stable file identities and same-filesystem
-hard links for rotation and gzip publication. UNC paths, arbitrary
-mount layouts, cross-process coordination, and hostile concurrent directory
-changes are outside the supported operating conditions. See the
-[release acceptance record](docs/RELEASE-READINESS.md).
-
-## Use with structured logging
-
-Pass the sink as the `io.Writer` to `slog.NewJSONHandler`. Each JSON record
-is a single write. Automatic rotation occurs before a record would cross the
-configured threshold, so a successful record stays in one segment. See the
-[runnable example](example_test.go).
-
-| Setting | Default and units |
-| --- | --- |
-| `Filename` | Required. Relative paths resolve when opened. |
-| `MaxBytes` | Bytes in the active file. Zero disables automatic rotation. |
-| `Retention.MaxBackups` | Number of completed archives. Zero disables the count limit. |
-| `Retention.MaxAge` | A `time.Duration` measured from rotation. Zero disables expiration. |
-| `Retention.MaxTotalBytes` | Logical bytes in completed raw or gzip files. Zero disables the byte limit. |
-| `Gzip` | False. Enable it to compress raw archives during maintenance. |
-
-| Operation | Guarantee |
-| --- | --- |
-| `Write` | Reports bytes accepted by the file API. Consider only the unaccepted suffix for a retry. |
-| `Sync` | Requests synchronization of the active file and reports the result. Directory metadata and power-loss durability are outside this guarantee. |
-| `Rotate` | Syncs and publishes the nonempty active file as a raw archive, then creates the replacement. An empty active file stays in place. |
-| `Maintain` | Synchronously processes the finite initial work set, validates final inventory, then applies retention and assesses limits after deletions. Long compression and recovery comparison permit concurrent writes, syncs and rotations; setup, identity scans, publication and final retention still contend on operation locks. I/O and ownership errors retain their causes; `ErrRetentionUnsatisfied` is nonterminal. |
-| `Close` | Releases the active handle once. Repeated calls return the original cleanup result. Synchronization and maintenance are explicit operations. |
-
-`slog.Logger` methods discard handler errors. If delivery errors matter,
-call `Handler.Handle` and check its result, or supply an `io.Writer` wrapper
-that observes and reports write errors through a separate destination.
-`Open`, `Sync`, `Maintain`, and `Close` return their own errors directly.
-Inspect wrapped causes with `errors.Is` and `errors.As`, including
-`*fs.PathError` where present. An error matching `filesink.ErrFailed`
-means the sink is terminally failed. Close it and investigate the cause
-before acquiring a replacement. A maintenance error on a live sink leaves
-the result of previously accepted writes intact. After close, operations
-other than repeated cleanup report `fs.ErrClosed`.
-
-`ErrRetentionUnsatisfied` indicates that a configured retention limit remains
-over its target because the required safe deletion is blocked by archive
-eligibility. It matches `errors.Is` and does not classify the sink as
-`ErrFailed`; the caller may continue using a healthy sink and retry maintenance
-after the blocking archive becomes eligible.
-
-Run `Maintain` after explicit rotation or on an application-owned schedule
-for automatic rotation. Choose the interval according to archive growth,
-temporary disk space, and how long writes can wait during maintenance.
-C6 measurements found that writes progress during long compression and recovery streams, while repeated inventory validation becomes costly with large backlogs; neither a latency bound nor a hard storage quota is promised. See the [characterization record](docs/CHARACTERIZATION.md#c6-performance-and-resource-characterization--2026-12-13) for scope and limitations.
-On shutdown, stop producers and the scheduler, wait for their outstanding
-work, call `Sync` if needed, and call `Close` even if an earlier operation
-failed. Report cleanup errors separately from accepted writes.
-
-## Development
-
-The canonical toolchain is Go 1.26.12 from the locked Nix flake. The module
-minimum is Go 1.26.2, verified separately on Linux AMD64. With Nix flakes
-enabled, run this command from the repository root.
+The v0.1.0 release is being prepared and has not been published. After the
+release tag exists, install it with:
 
 ```sh
-nix develop --no-update-lock-file --command ./scripts/verify-all.sh
+go get github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
-GitHub Codespaces uses [.devcontainer](.devcontainer/devcontainer.json) to
-bootstrap the same flake. The canonical gate runs formatting, static analysis,
-race tests, coverage, vulnerability checks, and offline documentation validation.
-Coverage output is generated under `dist/coverage`. The release target is at
-least 90%. The CI workflow reports coverage without enforcing a numeric threshold.
+## Quick start
 
-See the [engineering guide](docs/ENGINEERING.md), [approved
-architecture](docs/ARCHITECTURE.md), and [milestone status](docs/STATUS.md).
+```go
+package main
+
+import (
+	"errors"
+	"log"
+
+	filesink "github.com/DaniDeer/go-filesink"
+)
+
+func run() (err error) {
+	sink, err := filesink.Open(filesink.Config{
+		Filename: "app.log",
+		MaxBytes: 100 << 20,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, sink.Close()) }()
+
+	if _, err := sink.Write([]byte("service started\n")); err != nil {
+		return err
+	}
+	return sink.Sync()
+}
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+`Open` requires an existing trusted parent directory and acquires the file
+immediately. A single owner must control that active path, including aliases.
+`Write` reports bytes accepted by the file API; it never replays a partial
+write. `Sync` requests synchronization of the active file. `Close` releases
+the handle and returns its cached cleanup result; it does not call `Sync` or
+`Maintain`.
+
+## Capabilities
+
+- Append to a regular file without truncating existing content.
+- Rotate before a write would cross the configured size threshold, or call
+  `Rotate` explicitly.
+- Preserve write boundaries across segments, including oversized writes.
+- Run compression recovery, streaming gzip, and retention through explicit,
+  synchronous `Maintain` calls.
+- Permit active writes, syncs, and rotations during long compression or
+  recovery-comparison streams.
+- Use as an `io.Writer`, including with `slog.NewJSONHandler`.
+
+## Operating limits
+
+- The parent directory must exist and remain trusted. Use one process owner
+  across path aliases; hostile concurrent directory mutation and
+  cross-process coordination are outside the contract.
+- Rotation and gzip publication require same-filesystem no-replace hard-link
+  support. Unsupported operations fail safely.
+- Callers schedule maintenance and report its errors. There are no background
+  workers or implicit shutdown maintenance.
+- Retention limits apply to completed archives at the final maintenance
+  assessment. They are not a physical storage quota; allow room for raw and
+  staged gzip data.
+- File `Sync` and process-interruption recovery do not promise power-loss
+  durability. Large archive inventories increase validation and maintenance
+  contention. No latency or fairness bound is claimed.
+- `slog.Logger` convenience methods discard handler errors. Use a boundary
+  that observes delivery errors when they must be reported.
+
+## Documentation and development
+
+- [Usage and configuration](docs/usage.md)
+- [Operations, errors, and shutdown](docs/operations.md)
+- [Architecture](docs/architecture.md)
+- [Storage and recovery](docs/storage-recovery.md)
+- [Qualification and performance](docs/qualification.md)
+- [Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink)
+- [Contributing](CONTRIBUTING.md)
+
+Run the locked verification suite with `nix develop --no-update-lock-file
+--command ./scripts/verify-all.sh`. See [development guidance](CONTRIBUTING.md)
+for the supported toolchain.
 
 ## License
 
-This project is distributed under the [MIT License](LICENSE).
+MIT. See [LICENSE](LICENSE).
