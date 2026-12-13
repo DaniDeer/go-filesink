@@ -177,6 +177,7 @@ jobs:
     # current main after it acquires this slot before submitting its artifact.
     concurrency:
       group: pages-${{ github.ref }}
+      queue: max
       cancel-in-progress: false
     needs:
       - quality
