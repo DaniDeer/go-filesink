@@ -150,3 +150,23 @@ incompressible fixtures, before any filesystem metadata overhead.
 
 See the [acceptance matrix](ACCEPTANCE.md) and [project status](STATUS.md)
 for verification results.
+
+## C6 performance and resource characterization — 2026-12-13
+
+C6 compared Alternative A at commit `1967302ef97bb96c71a90aa9104a32a60843f774` (tree `9fe0db8950f343353e34df9478a87f4bba6c056c`) with Alternative C at merged C5 tree `4900966039988e84be56fc2e9ee88d0a1fd8534f` (main merge commit `ce9aa95e221b2191e89c45a655a30a0451d8c4a5`). PR #15 head `0229af8ec05722f490cc5e129fe2b641f1b86474` and the merge have the same tree. C5 hosted workflow `49090742272` passed all five checks.
+
+All measurements used the existing pinned Nix environment: Nix 2.34.0, Go 1.26.12, `GOTOOLCHAIN=local`, Linux AMD64, kernel 6.18.64, AMD EPYC 9V45, four-CPU cgroup quota and `GOMAXPROCS=4`, 32 GiB memory limit and OverlayFS. Performance runs were not race-enabled. A and C used the same standard-library-only harness and synthetic input conditions; `os.File` was included for append and structured output. Five repetitions were used for append/slog matrices; three for compression, recovery, open-loop and sustained cases. Inventory scaling used single-run probes and is descriptive only. No statistical significance or universal ranking is claimed.
+
+The matched open-loop 100 MiB compression workload showed the main C4 benefit: Alternative C accepted all offered writes during long streaming where Alternative A calls waited for synchronous maintenance. Decompressed archive and accepted-record integrity checks passed. A separate producer-free sweep over increasing archive sizes preserved exact decompressed hashes and showed stable low-single-digit live heap and process RSS in this Linux environment. These are bounded observations, not universal memory guarantees.
+
+Normal non-rotating Write overhead was mixed, generally near A for many small-record/low-producer cases, with slower C cells in some buffered and high-producer comparisons. Corrected sustained runs showed increased throughput for C in the one-sink scenario and similar aggregate throughput with three independently owned sinks. Retention intentionally pruned older records in one C one-sink repetition; the surviving producer sequences remained contiguous. No accepted write failed.
+
+The most visible residual cost is inventory/reservation validation. Single-run probes found materially higher scan time for Alternative C as entry and transformation-work-set counts increased; these are not significance claims. High-backlog scans can hold store serialization long enough to delay active operations. Avoiding a large archive backlog is the current operational mitigation. Detailed A/B values remain in the private report. No optimization is proposed without a consumer latency requirement and a reproducible profile.
+
+The full private report, tables, raw JSONL, environment record, manifest and checksums are retained at `/workspace/gfsc6-private` in the qualified workspace. They are not included in this public repository. Reproduce the harness from [`benchmarks/c6`](../benchmarks/c6/README.md). Measurements did not separately isolate per-operation latency during final inventory/retention, concurrent Rotate or Sync latency during each stream phase, long-duration backlog convergence, or performance on Windows/macOS/Linux ARM64. C4 barrier tests qualify progress functionally; C5 native checks qualify correctness, not native performance. Process-interruption tests do not establish power-loss durability.
+
+**C6 measurement recommendation:** PASS with the inventory/backlog limitation documented, subject to owner review of practical consumer latency needs. This is not final Alternative C acceptance. The 90% coverage target remains release-facing; the C6 documentation and benchmark changes add no production code or tests.
+
+The final local C6 candidate had 90.9% statement coverage. Infrastructure, formatting, static analysis and race/coverage gates passed; documentation lint and local links passed. The full local gate was blocked at vulnerability database fetch by a proxy connection timeout, with TLS verification intact. The hosted canonical gate remains required.
+
+PR #16 implementation candidate `00d42c5fb3259564aba0267a97b14ed21981c937` passed all five hosted checks in workflow `49102324243`. The documentation-only status follow-up requires its own final-head hosted run.
