@@ -91,7 +91,7 @@ set -eu
 consumer="$(mktemp -d)"
 proxy_cache="$(mktemp -d)"
 trap 'rm -rf "$consumer" "$proxy_cache"' EXIT
-cd "$consumer"
+cd -P "$consumer"
 
 go mod init example.com/go-filesink-release-check
 go get github.com/DaniDeer/go-filesink@v0.1.0
@@ -136,7 +136,7 @@ GO
 go run .
 
 # Check the module proxy separately from the consumer smoke test.
-GOMODCACHE="$proxy_cache" GOPROXY=https://proxy.golang.org \
+GOMODCACHE="$proxy_cache" GOPROXY=https://proxy.golang.org GONOPROXY=none \
   go list -m -json github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
