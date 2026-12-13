@@ -12,9 +12,11 @@ coordination are outside the qualified conditions.
 
 On Unix-like systems new active files and archive directories request
 restrictive modes, subject to umask. On Windows, paths use a drive-letter
-volume and files inherit ACLs from the trusted parent; the caller must
-provision appropriate ACLs. Native Windows sharing and read-only behavior
-were exercised in hosted CI.
+volume. New active files and archive directories inherit ACLs from their
+trusted parent; an existing active file retains its existing ACL when opened
+for append. The caller must provision appropriate directory permissions and
+secure existing active files independently. Native Windows sharing and
+read-only behavior were exercised in hosted CI.
 
 ## Archive namespace
 

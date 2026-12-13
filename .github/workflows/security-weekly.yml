@@ -36,4 +36,4 @@ jobs:
       - name: Run canonical vulnerability checks
         run: |
           nix develop --no-update-lock-file \
-            --command ./scripts/verify-security.sh
+            .#security --command ./scripts/verify-security.sh

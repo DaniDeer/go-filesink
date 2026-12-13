@@ -98,7 +98,7 @@ packaging; its Python dependency set comes from the already locked
 `nixpkgs-go` input, with no flake input or Go toolchain pin change. Zensical is
 MIT-licensed. Future third-party material must retain
 its applicable notices. The project itself is MIT-licensed under the root
-[`LICENSE`](../LICENSE), added in PR #9 and merged at
+[`LICENSE`](https://github.com/DaniDeer/go-filesink/blob/main/LICENSE), added in PR #9 and merged at
 `70237cff28a47c53b39fc86feac7ca153538c5ec`. License selection is distinct
 from release-publication approval.
 

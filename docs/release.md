@@ -42,11 +42,14 @@ results, not findings from this candidate scan.
 No repository settings are changed by this branch. Before public release, the
 owner can review this short checklist:
 
-- To publish documentation, set **Settings → Pages → Build and deployment →
-  Source** to **GitHub Actions**, and add repository variable
-  `GO_FILESINK_PAGES_ENABLED=true`. The workflow deploys only from `main`
-  after the documentation and all native jobs pass. The feature branch does
-  not deploy.
+- To enable Pages from a phone, open the repository in a mobile browser (use
+  **Desktop site** if the settings navigation is hidden). In **Settings →
+  Pages → Build and deployment**, set **Source** to **GitHub Actions**. Then
+  open **Settings → Secrets and variables → Actions → Variables**, add the
+  repository variable `GO_FILESINK_PAGES_ENABLED` with value `true`, and save.
+  After this PR is merged, a push to `main` builds and deploys the site only
+  after documentation validation and all native jobs pass. Feature branches
+  do not deploy.
 - Protect `main` and require `Canonical Quality Gate`,
   `Go 1.26.2 Compatibility (Linux AMD64)`, and the Linux ARM64, Windows AMD64,
   and macOS ARM64 native jobs. Keep unattended merging disabled.
@@ -78,13 +81,65 @@ documentation for supported conditions and performance limitations.
 
 ## Post-publication verification
 
-After the owner approves and the `v0.1.0` tag exists:
+Do not run these checks until the owner has approved publication and the
+`v0.1.0` tag exists. Verify installation from a disposable consumer module,
+not from the go-filesink repository, so the repository is not treated as the
+main module being requested:
 
 ```sh
+set -eu
+consumer="$(mktemp -d)"
+trap 'rm -rf "$consumer"' EXIT
+cd "$consumer"
+
+go mod init example.com/go-filesink-release-check
 go get github.com/DaniDeer/go-filesink@v0.1.0
-go list -m github.com/DaniDeer/go-filesink
+test "$(go list -m -f '{{.Version}}' github.com/DaniDeer/go-filesink)" = v0.1.0
+
+cat >main.go <<'GO'
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	filesink "github.com/DaniDeer/go-filesink"
+)
+
+func run() (err error) {
+	sink, err := filesink.Open(filesink.Config{Filename: "smoke.log"})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, sink.Close()) }()
+	_, err = sink.Write([]byte("v0.1.0 consumer smoke test\n"))
+	return err
+}
+
+func main() {
+	if err := run(); err != nil {
+		panic(err)
+	}
+	data, err := os.ReadFile("smoke.log")
+	if err != nil {
+		panic(err)
+	}
+	if string(data) != "v0.1.0 consumer smoke test\n" {
+		panic("unexpected file contents")
+	}
+	fmt.Println("consumer module compiled and ran")
+}
+GO
+
+go run .
+
+# Check the module proxy separately from the consumer smoke test.
+GOPROXY=https://proxy.golang.org go list -m -json github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
-Then verify the exact tag and GitHub Release URL, confirm the Go module proxy
-serves the version, and check that pkg.go.dev has indexed the package. Do not
-claim module availability or Go Reference indexing before publication.
+Also inspect the exact tag and GitHub Release URL, and confirm that the
+[pkg.go.dev v0.1.0 page](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
+shows the indexed package. The trap removes the disposable consumer module on
+exit. Do not claim module availability or Go Reference indexing before
+publication.

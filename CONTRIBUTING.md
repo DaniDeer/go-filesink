@@ -21,9 +21,22 @@ documentation lint, local links and strict site build. Keep Go module
 operations read-only and `GOTOOLCHAIN=local`. Coverage is reported against
 the 90% release target; CI does not apply an artificial threshold.
 
-For a local documentation preview, enter the flake shell and run
-`zensical serve`. The strict production build is `zensical build --clean
---strict` and is part of the canonical documentation gate.
+For a local documentation preview, run `nix run --no-update-lock-file
+.#zensical -- serve` from the repository root. The strict production build is
+performed by `scripts/verify-documentation.sh` and is part of the canonical
+documentation gate.
+
+## Pinned toolchain and devcontainer updates
+
+Dependabot updates GitHub Actions weekly. The digest-pinned devcontainer base
+image and Nix Feature are intentionally updated by a maintainer in a reviewed
+PR. Dependabot's devcontainer Feature parser skips `@sha256` references
+([parser source at commit
+`f74bba03ecae4fef1b74d23fdb0387ef7cd2d0dc`](https://github.com/dependabot/dependabot-core/blob/f74bba03ecae4fef1b74d23fdb0387ef7cd2d0dc/devcontainers/lib/dependabot/devcontainers/file_parser/feature_dependency_parser.rb#L77-L78));
+the existing image and Feature pins are therefore not covered by its schedule.
+Check upstream release metadata and digests before changing either pin, then
+run the canonical verification and review the exact source changes. Do not
+remove digest pins or automate their replacement.
 
 ## Changes and review
 

@@ -45,8 +45,8 @@ Maintenance uses `storeMu` for namespace phases and releases both operation
 locks for long compression and recovery-comparison streams. It does not
 acquire the active lock while holding the store lock.
 
-The [concurrency page](architecture/concurrency.md) records the current
-lock ownership, reservation phases, and remaining contention. The
+The [advanced concurrency and locking page](architecture/concurrency.md) records
+the current lock ownership, reservation phases, and remaining contention. The
 [storage page](storage-recovery.md) records archive naming and recovery.
 
 ## Qualification scope

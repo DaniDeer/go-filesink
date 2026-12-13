@@ -42,6 +42,6 @@ lychee \
 
 echo "=== Strict Zensical site build ==="
 
-zensical build --clean --strict
+nix run --no-update-lock-file "path:$ROOT#zensical" -- build --clean --strict
 
 echo "All documentation checks passed."

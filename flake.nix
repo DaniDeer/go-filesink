@@ -61,10 +61,26 @@
           actionlint
           shellcheck
           shfmt
-
-          # Documentation site
-          (goPkgs.callPackage ./nix/zensical.nix { })
         ];
+
+      securityPackages =
+        pkgs:
+        let
+          goPkgs = import nixpkgs-go {
+            inherit (pkgs.stdenv.hostPlatform) system;
+          };
+        in
+        [
+          goPkgs.go_1_26
+          pkgs.govulncheck
+        ];
+
+      zensicalPackage =
+        system:
+        let
+          goPkgs = import nixpkgs-go { inherit system; };
+        in
+        goPkgs.callPackage ./nix/zensical.nix { };
     in
     {
       packages = forAllSystems (
@@ -78,6 +94,8 @@
             paths = toolchainPackages pkgs;
             pathsToLink = [ "/bin" ];
           };
+
+          zensical = zensicalPackage system;
         }
       );
 
@@ -98,6 +116,18 @@
               echo "go-filesink development environment"
               echo "Go: $(go version)"
               echo "Nix: $(nix --version)"
+            '';
+          };
+
+          security = pkgs.mkShell {
+            packages = securityPackages pkgs;
+
+            env = {
+              GOTOOLCHAIN = "local";
+            };
+
+            shellHook = ''
+              test "$(go env GOVERSION)" = "go1.26.12"
             '';
           };
         }

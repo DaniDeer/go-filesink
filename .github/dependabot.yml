@@ -15,16 +15,3 @@ updates:
           - minor
           - patch
     open-pull-requests-limit: 5
-
-  - package-ecosystem: devcontainers
-    directory: /
-    schedule:
-      interval: weekly
-      day: tuesday
-      time: "06:15"
-      timezone: Etc/UTC
-    groups:
-      devcontainer-features:
-        patterns:
-          - "*"
-    open-pull-requests-limit: 3
