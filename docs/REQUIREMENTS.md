@@ -70,5 +70,4 @@ The preceding 64 MiB `/dev/shm` observation was superseded by a separate rootles
 
 Storage-test head `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five
 hosted checks in workflow `49089950747`, including native Linux ARM64, Windows
-AMD64 and macOS ARM64. This completes the current C5 hosted matrix; C6 and
-owner acceptance remain outstanding.
+AMD64 and macOS ARM64. This completes the C5 hosted matrix. C6 and owner acceptance are now complete for the standalone architecture; consumer integration acceptance remains outstanding.
