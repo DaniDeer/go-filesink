@@ -45,11 +45,12 @@ export MERMAID_TEST_ASSET="$TASK_TMP/repo/docs/assets/javascripts/mermaid-12.4.1
 
 wait_for() {
     local path="$1"
-    local attempt
-    for attempt in {1..1000}; do
-        [[ -e "$path" ]] && return 0
+    local attempts=0
+    while [[ ! -e "$path" ]] && ((attempts < 1000)); do
+        ((attempts += 1))
         sleep 0.01
     done
+    [[ -e "$path" ]] && return 0
     echo "Timed out waiting for $path" >&2
     return 1
 }
