@@ -106,7 +106,7 @@ before lint and site generation. The selected browser bundle has no static or
 dynamic module imports; its optional Worker path is used by ELK layouts, which
 these flowchart and sequence diagrams do not request. The separate ESM
 distribution has chunks and is not used. On 2026-12-14, all six current
-diagrams were rendered from revision `9fd6627978d91e768dee6bb5592493704d6ec1e9`
+diagrams were rendered from revision `aa08846cae8eefe4ef708190a14af2441d9ac136`
 in Chromium 156.0.8078.79 on Linux. The local preview server sent this policy:
 
 ```text
