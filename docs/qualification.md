@@ -230,3 +230,36 @@ scheduled-maintenance timing.
 This completes standalone v0.2.0 acceptance. GFS-E04 consumer design and
 GFS-11 remain separate; the deferred research issues listed in the
 [roadmap](roadmap.md) remain open.
+
+## GFS-E07.2–E07.4 candidate qualification
+
+The E07.2–E07.4 feature branch adds opt-in record-unit rollback and bounded
+segment-aware buffering without changing default stream delivery. The
+published v0.2.0 tag, source tree, module dependencies, and consumer behavior
+remain unchanged. The additive `Config` fields are source-compatible with
+keyed literals; external unkeyed `Config` literals require updating.
+
+| Requirement area | Evidence | Status |
+| --- | --- | --- |
+| Stream default and successful-write compatibility | Existing direct-write, rotation, recovery, managed lifecycle, Sync, terminal failure, and cached Close tests remain in the full suite. Separate compatibility benchmarks ran against v0.2.0 and the candidate with the same harness. | Local PASS; hosted native status pending. |
+| Record partial-write integrity | Tests cover positive prefixes, zero-byte errors, short writes, full writes with errors, post-rotation writes, path replacement before/after a write, failed Stat, invalid file counts, and verified rollback. | Local PASS; focused race selection passed 100 repetitions. |
+| Buffered unit ownership and segment boundaries | Tests cover caller-slice reuse, direct/buffered exact segment equivalence, concurrent records, capacity and boundary metadata, oversized bypass and rotation, partial batch suffix retry, zero and full-prefix errors, record rollback, and final Close failure. | Local PASS; focused race selection passed 100 repetitions. |
+| Flush lifecycle and diagnostics | Tests cover capacity, explicit, timed, Sync, Rotate, and Close delivery; maintenance independence; saturating snapshots; nonterminal retry; terminal timer stop; stale-tick drain; and diagnostics after Close. | Local PASS; focused race selection passed 100 repetitions. |
+| Worker and handle lifecycle | Direct Open creates no delivery timer. Fifty timed Open/Close cycles each wait for the worker done channel, verify fixture descriptors are closed on Linux, and assert goroutine count does not exceed the warmed baseline. This is bounded evidence, not proof against every leak or native handle behavior on every OS. | Local PASS; hosted native checks pending. |
+| Actual bounded-storage exhaustion | The isolated rootless container's private 64 MiB tmpfs was verified before running the opt-in test. Record mode observed native ENOSPC after the file API accepted a positive 528,359-byte prefix, verified rollback to the exact pre-write bytes, and then succeeded after releasing only test-owned fillers. Existing append and gzip-stage exhaustion subtests also passed. | Local Linux PASS. The rotation inode-exhaustion subtest skipped because this tmpfs has 4,363,247 inodes and no restrictive inode limit. |
+| Comparative performance | Five 1,000-operation repetitions at GOMAXPROCS 1 and 2, using the same compatibility harness at v0.2.0 and candidate revisions. Complete-buffer paths include final Flush; acknowledgment-only paths stop before it. Exact revisions, tables, limitations, and methodology are in [performance](performance.md); raw logs and checksums remain private. | Measured, descriptive only; no universal speedup or latency threshold. |
+| Focused race regressions | `go test -race -count=100` over the record-mode, buffer, delivery timer, flush, and related lifecycle tests in the qualified mounted Nix runtime. | PASS; 100 repetitions. |
+| Complete race suite and coverage | `./scripts/verify-tests.sh` as part of the canonical run, three complete race-enabled repetitions. | PASS; 90.1% statement coverage. |
+| Go 1.26.2 compatibility | Downloaded the official Linux AMD64 Go 1.26.2 archive over verified TLS; SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` matched the official download metadata. `./scripts/verify-native.sh` ran with GOTOOLCHAIN=local. | PASS on Linux AMD64: dependency verification, build, vet, and three race-enabled suite repetitions. |
+| Canonical six-gate validation | Locked Nix 2.34.0 / Go 1.26.12 on the actual mounted implementation checkout; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`. | PASS: infrastructure, formatting, static analysis (0 lint findings), race tests/coverage, security (no vulnerabilities found), and documentation lint/links/strict Zensical build. The opt-in `TestBoundedStorageExhaustion` was skipped in this command because its explicit private tmpfs acknowledgement was not set. |
+| Hosted native checks | PR validation has not run on the final candidate head yet. | PENDING: canonical Linux AMD64, Go 1.26.2 compatibility, native Linux ARM64, Windows AMD64, and macOS ARM64. |
+
+The first canonical security-gate attempt used a host CA path that overrode the
+container's verified Cloud CA bundle and failed certificate verification. The
+successful full run forwarded session proxy variables while using the
+read-only `/run/cloud-ca-bundle.crt` trust path with TLS verification enabled.
+The feature branch does not establish Windows or macOS execution, a bounded
+delivery deadline, buffer persistence across process termination, record-level
+crash atomicity, power-loss durability, or a byte-level bound on arbitrary
+retained diagnostic error objects. All public candidate APIs remain subject
+to owner PR acceptance and separate v0.3.0 release approval.

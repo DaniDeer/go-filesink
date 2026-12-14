@@ -50,3 +50,68 @@ func ExampleOpen() {
 	// Output:
 	// {"level":"INFO","msg":"job finished","id":42}
 }
+
+func ExampleWriteModeRecord() {
+	must := func(err error) {
+		if err != nil {
+			panic(err)
+		}
+	}
+	temp, err := os.MkdirTemp("", "filesink-record-example-")
+	must(err)
+	defer func() { must(os.RemoveAll(temp)) }()
+	dir, err := filepath.EvalSymlinks(temp)
+	must(err)
+	path := filepath.Join(dir, "events.log")
+	sink, err := filesink.Open(filesink.Config{Filename: path, WriteMode: filesink.WriteModeRecord})
+	must(err)
+	defer func() { must(sink.Close()) }()
+	record := []byte("event complete\n")
+	n, err := sink.Write(record)
+	must(err)
+	if n != len(record) {
+		panic(io.ErrShortWrite)
+	}
+	must(sink.Close())
+	data, err := os.ReadFile(path)
+	must(err)
+	fmt.Print(string(data))
+	// Output:
+	// event complete
+}
+
+func ExampleSink_Flush() {
+	must := func(err error) {
+		if err != nil {
+			panic(err)
+		}
+	}
+	temp, err := os.MkdirTemp("", "filesink-buffer-example-")
+	must(err)
+	defer func() { must(os.RemoveAll(temp)) }()
+	dir, err := filepath.EvalSymlinks(temp)
+	must(err)
+	path := filepath.Join(dir, "events.log")
+	sink, err := filesink.Open(filesink.Config{
+		Filename: path,
+		Buffer:   filesink.BufferPolicy{MaxBytes: 32},
+	})
+	must(err)
+	defer func() { must(sink.Close()) }()
+	unit := []byte("buffered event\n")
+	n, err := sink.Write(unit)
+	must(err)
+	if n != len(unit) {
+		panic(io.ErrShortWrite)
+	}
+	for i := range unit {
+		unit[i] = 'x'
+	}
+	must(sink.Flush())
+	must(sink.Close())
+	data, err := os.ReadFile(path)
+	must(err)
+	fmt.Print(string(data))
+	// Output:
+	// buffered event
+}

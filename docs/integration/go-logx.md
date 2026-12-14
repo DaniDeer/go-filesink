@@ -24,7 +24,7 @@ migration. These are consumer inputs, not go-filesink defaults.
 | Five backups | `Retention.MaxBackups = 5` | Decide whether logical byte limits are also needed. |
 | 30-day age | `Retention.MaxAge = 30 * 24 * time.Hour` | Preserve the rotation timestamp policy. |
 | Gzip | `Config.Gzip` | Preserve compression policy and select `OpenManaged` or caller-owned explicit maintenance. |
-| 8 KiB buffering | Caller-owned `bufio.Writer` if retained | Select buffer ownership, record boundaries, flush/error observation, and flush-before-sync behavior. |
+| 8 KiB buffering | Caller-owned `bufio.Writer` with the published v0.2.0 API; the E07 feature branch evaluates `Config.Buffer` and record-unit semantics for a later release. | Select buffer ownership, record boundaries, delivery acknowledgment, error observation, and flush-before-sync behavior after the candidate API is accepted and published. |
 
 Legacy timestamped archives remain outside go-filesink's private archive
 namespace and retention inventory. Do not copy, adopt, or delete them without
@@ -54,3 +54,7 @@ Standalone C6 results do not define a hyperv-connect latency requirement.
 Measure the actual consumer workload before setting one. The high-backlog
 inventory cost and temporary raw-plus-stage storage requirement must be part
 of that assessment.
+
+E07 record-integrity and segment-aware buffer APIs are still feature-branch
+candidates. They do not change the published v0.2.0 consumer surface or settle
+go-logx's buffering policy.

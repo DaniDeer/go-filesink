@@ -1,0 +1,1131 @@
+package filesink
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestBufferedWriteOwnsBytesAndFlushSyncRotateClose(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, MaxBytes: 8, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := []byte("abc\n")
+	if n, err := sink.Write(first); n != len(first) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	copy(first, "xxxx")
+	assertContents(t, dir, "active", "")
+	if err := sink.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "abc\n")
+	if n, err := sink.Write([]byte("de\n")); n != 3 || err != nil {
+		t.Fatalf("second buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	archives := consumerArchiveDirs(t, archiveDir(path))
+	if len(archives) != 1 {
+		t.Fatalf("archives after Rotate = %d, want 1", len(archives))
+	}
+	assertContents(t, archives[0], rawArchive, "abc\nde\n")
+	if n, err := sink.Write([]byte("last\n")); n != 5 || err != nil {
+		t.Fatalf("final buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if cap(sink.buffer) != 0 || cap(sink.bufferEnds) != 0 {
+		t.Fatalf("Close retained delivery storage: buffer=%d boundary=%d", cap(sink.buffer), cap(sink.bufferEnds))
+	}
+	assertContents(t, dir, "active", "last\n")
+}
+
+func TestBufferedSegmentsMatchDirectWriteUnits(t *testing.T) {
+	records := [][]byte{[]byte("aa\n"), []byte("bbbbb"), []byte("c\n"), []byte("oversized\n"), []byte("z")}
+	directDir, bufferedDir := testDir(t), testDir(t)
+	directPath := filepath.Join(directDir, "active")
+	bufferedPath := filepath.Join(bufferedDir, "active")
+	direct, err := Open(Config{Filename: directPath, MaxBytes: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffered, err := Open(Config{Filename: bufferedPath, MaxBytes: 8, Buffer: BufferPolicy{MaxBytes: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range records {
+		if n, err := direct.Write(record); n != len(record) || err != nil {
+			t.Fatalf("direct Write = (%d, %v)", n, err)
+		}
+		if n, err := buffered.Write(record); n != len(record) || err != nil {
+			t.Fatalf("buffered Write = (%d, %v)", n, err)
+		}
+	}
+	if err := buffered.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(direct.Close(), buffered.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readSegments(t, directPath), readSegments(t, bufferedPath); !slices.EqualFunc(got, want, func(a, b []byte) bool { return string(a) == string(b) }) {
+		t.Fatalf("buffered segments = %q, want direct segments %q", got, want)
+	}
+}
+
+func TestBufferedPartialStreamRetainsOnlyUnwrittenSuffix(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	for _, p := range [][]byte{[]byte("one\n"), []byte("two\n")} {
+		if n, err := sink.Write(p); n != len(p) || err != nil {
+			t.Fatalf("buffered Write = (%d, %v)", n, err)
+		}
+	}
+	fault := errors.New("partial batch write")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 5, err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("Flush = %v, want injected cause", err)
+	}
+	assertContents(t, dir, "active", "one\nt")
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.First, fault) || !errors.Is(got.Last, fault) {
+		t.Fatalf("delivery diagnostics after failure = %+v", got)
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "one\ntwo\n")
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 {
+		t.Fatalf("successful retry cleared or duplicated diagnostics: %+v", got)
+	}
+}
+
+func TestBufferedRecordPartialWriteRollsBackOnlyIncompleteUnit(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	for _, p := range [][]byte{[]byte("one\n"), []byte("two\n")} {
+		if n, err := sink.Write(p); n != len(p) || err != nil {
+			t.Fatalf("buffered Write = (%d, %v)", n, err)
+		}
+	}
+	fault := errors.New("partial batch record")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 5, err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, fault) || errors.Is(err, ErrFailed) {
+		t.Fatalf("Flush = %v, want recoverable write cause", err)
+	}
+	assertContents(t, dir, "active", "one\n")
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "one\ntwo\n")
+}
+
+func TestBufferedRecordZeroWriteVerifiesStateBeforeRetry(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	unit := []byte("whole record\n")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("zero-byte file write")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 0, err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, fault) || errors.Is(err, ErrFailed) {
+		t.Fatalf("Flush after zero-byte failure = %v, want recoverable write cause", err)
+	}
+	assertContents(t, dir, "active", "")
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", string(unit))
+}
+
+func TestBufferedRecordZeroWriteReplacementFailsClosed(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("zero-byte write with replacement")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &replacePathAfterPartialFile{activeFile: file, path: path, prefix: 0, err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, ErrFailed) || !errors.Is(err, fault) {
+		t.Fatalf("Flush after path replacement = %v, want terminal ownership failure", err)
+	}
+	if n, err := sink.Write([]byte("later\n")); n != 0 || !errors.Is(err, ErrFailed) {
+		t.Fatalf("Write after ambiguous zero-byte failure = (%d, %v)", n, err)
+	}
+	assertContents(t, dir, "active", "replacement")
+}
+
+func TestRecordModeRollbackAfterAutomaticRotation(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, MaxBytes: 4, WriteMode: WriteModeRecord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	if n, err := sink.Write([]byte("old!")); n != 4 || err != nil {
+		t.Fatalf("initial record = (%d, %v)", n, err)
+	}
+	if err := sink.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	fault := errors.New("partial after rotation")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 2, err: fault}
+	sink.activeMu.Unlock()
+	if n, err := sink.Write([]byte("new!")); n != 0 || !errors.Is(err, fault) || errors.Is(err, ErrFailed) {
+		t.Fatalf("post-rotation record = (%d, %v)", n, err)
+	}
+	archives := consumerArchiveDirs(t, archiveDir(path))
+	if len(archives) != 1 {
+		t.Fatalf("archives = %d, want the prior complete record", len(archives))
+	}
+	assertContents(t, archives[0], rawArchive, "old!")
+	assertContents(t, dir, "active", "")
+	sink.activeMu.Lock()
+	sink.file = file
+	sink.activeMu.Unlock()
+	if n, err := sink.Write([]byte("new!")); n != 4 || err != nil {
+		t.Fatalf("retry after rollback = (%d, %v)", n, err)
+	}
+	assertContents(t, dir, "active", "new!")
+}
+
+func TestRecordModeDoesNotTruncateReplacementPath(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	fault := errors.New("partial write before replacement")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &replacePathAfterPartialFile{activeFile: file, path: path, prefix: 2, err: fault}
+	sink.activeMu.Unlock()
+	if n, err := sink.Write([]byte("record\n")); n != 2 || !errors.Is(err, ErrFailed) || !errors.Is(err, fault) {
+		t.Fatalf("Write after replacement = (%d, %v)", n, err)
+	}
+	assertContents(t, dir, "active", "replacement")
+}
+
+func TestBufferCapacityFlushFailureDoesNotAcceptNextUnit(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	if n, err := sink.Write([]byte("old\n")); n != 4 || err != nil {
+		t.Fatalf("first buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("capacity-triggered flush")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 0, err: fault}
+	sink.activeMu.Unlock()
+	if n, err := sink.Write([]byte("new!!")); n != 0 || !errors.Is(err, fault) {
+		t.Fatalf("Write triggering flush = (%d, %v), want no acceptance of new unit", n, err)
+	}
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, fault) {
+		t.Fatalf("diagnostics = %+v", got)
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "old\n")
+	if n, err := sink.Write([]byte("new!!")); n != 5 || err != nil {
+		t.Fatalf("retry current unit = (%d, %v)", n, err)
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "old\nnew!!")
+}
+
+func TestRotateDoesNotStartWhenPendingBufferDeliveryFails(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	unit := []byte("pending rotation unit\n")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("rotation-triggered flush")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 4, err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Rotate(); !errors.Is(err, fault) {
+		t.Fatalf("Rotate = %v, want pending delivery cause", err)
+	}
+	if got, err := os.ReadDir(archiveDir(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	} else if len(got) != 0 {
+		t.Fatalf("failed delivery created %d archive namespace entries", len(got))
+	}
+	assertContents(t, dir, "active", string(unit[:4]))
+	if err := sink.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	archives := consumerArchiveDirs(t, archiveDir(path))
+	if len(archives) != 1 {
+		t.Fatalf("archives after successful retry = %d, want 1", len(archives))
+	}
+	assertContents(t, archives[0], rawArchive, string(unit))
+}
+
+func TestBufferedSyncDeliversThenReportsSyncFailureSeparately(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := []byte("sync after delivery\n")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("sync after successful flush")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &rotationFaultFile{activeFile: file, syncErr: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Sync(); !errors.Is(err, fault) {
+		t.Fatalf("Sync = %v, want file sync cause", err)
+	}
+	assertContents(t, dir, "active", string(unit))
+	if got := sink.DeliveryDiagnostics(); got.Count != 0 || got.First != nil || got.Last != nil {
+		t.Fatalf("successful delivery counted as flush failure: %+v", got)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBufferedCloseReturnsAndCachesFinalDeliveryFailure(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 16}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("final flush fault")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 0, err: fault}
+	sink.activeMu.Unlock()
+	first := sink.Close()
+	if !errors.Is(first, fault) || !errors.Is(sink.Close(), first) {
+		t.Fatalf("cached Close results = (%v, %v)", first, sink.Close())
+	}
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.First, fault) {
+		t.Fatalf("diagnostics after Close = %+v", got)
+	}
+	// #nosec G304 -- path is created within this test's private temporary directory.
+	if _, err := os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBufferConfigurationValidation(t *testing.T) {
+	dir := testDir(t)
+	for _, config := range []Config{
+		{Filename: filepath.Join(dir, "delay-without-buffer"), Buffer: BufferPolicy{MaxDelay: time.Second}},
+		{Filename: filepath.Join(dir, "negative-buffer"), Buffer: BufferPolicy{MaxBytes: -1}},
+		{Filename: filepath.Join(dir, "negative-delay"), Buffer: BufferPolicy{MaxBytes: 8, MaxDelay: -time.Second}},
+		{Filename: filepath.Join(dir, "unknown-mode"), WriteMode: WriteMode(99)},
+	} {
+		if sink, err := Open(config); sink != nil || !errors.Is(err, fs.ErrInvalid) {
+			t.Fatalf("Open(%+v) = (%v, %v), want invalid configuration", config, sink, err)
+		}
+	}
+}
+
+func TestDirectDefaultDoesNotCreateDeliveryWorker(t *testing.T) {
+	sink, err := Open(Config{Filename: filepath.Join(testDir(t), "active")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sink.deliveryStop != nil || sink.deliveryDone != nil || sink.deliveryControl != nil {
+		t.Fatal("direct default created delivery scheduling resources")
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeliveryDiagnosticsZeroValueAndSaturatingHistory(t *testing.T) {
+	var zero Sink
+	if got := zero.DeliveryDiagnostics(); got != (DeliveryDiagnostics{}) {
+		t.Fatalf("zero-value diagnostics = %+v, want zero snapshot", got)
+	}
+	sink, err := Open(Config{Filename: filepath.Join(testDir(t), "active")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	firstCause := errors.New("first delivery cause")
+	lastCause := errors.New("last delivery cause")
+	first := pathError("flush", sink.path, firstCause)
+	sink.lifeMu.Lock()
+	sink.deliveryDiagnostics = DeliveryDiagnostics{Count: math.MaxUint64 - 1, First: first}
+	sink.lifeMu.Unlock()
+	sink.recordDeliveryFailure(pathError("flush", sink.path, lastCause))
+	got := sink.DeliveryDiagnostics()
+	if got.Count != math.MaxUint64 || !errors.Is(got.First, firstCause) || !errors.Is(got.Last, lastCause) {
+		t.Fatalf("saturating diagnostic snapshot = %+v", got)
+	}
+}
+
+func TestStopMaintenanceTimerDrainsPendingDeliveryTick(t *testing.T) {
+	timer := newControlledMaintenanceTimer(time.Minute)
+	if !timer.fire() {
+		t.Fatal("timer did not create its pending tick")
+	}
+	stopMaintenanceTimer(timer)
+	select {
+	case <-timer.ticks:
+		t.Fatal("stale timer tick remained after stop")
+	default:
+	}
+	if timer.fire() {
+		t.Fatal("stopped timer became active")
+	}
+}
+
+func TestDeliveryControlKeepsLatestPendingState(t *testing.T) {
+	sink := &Sink{deliveryControl: make(chan bool, 1)}
+	sink.deliveryControl <- true
+	sink.signalDeliveryState(false)
+	if got := awaitValue(t, sink.deliveryControl); got {
+		t.Fatal("coalesced delivery control retained stale pending=true state")
+	}
+	select {
+	case got := <-sink.deliveryControl:
+		t.Fatalf("unexpected second delivery state: %v", got)
+	default:
+	}
+}
+
+func TestFlushStreamPartialAtWriteBoundaryRetainsOnlyFollowingUnit(t *testing.T) {
+	dir := testDir(t)
+	sink, err := Open(Config{Filename: filepath.Join(dir, "active"), Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	for _, unit := range [][]byte{[]byte("first\n"), []byte("second\n")} {
+		if n, err := sink.Write(unit); n != len(unit) || err != nil {
+			t.Fatalf("buffered Write = (%d, %v)", n, err)
+		}
+	}
+	fault := errors.New("short write at complete unit boundary")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: len("first\n"), err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("Flush = %v, want injected write error", err)
+	}
+	assertContents(t, dir, "active", "first\n")
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, fault) {
+		t.Fatalf("diagnostics = %+v", got)
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "first\nsecond\n")
+}
+
+func TestFlushStreamFullWriteWithErrorConsumesDeliveredBuffer(t *testing.T) {
+	dir := testDir(t)
+	sink, err := Open(Config{Filename: filepath.Join(dir, "active"), Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	unit := []byte("delivered despite error\n")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("full buffered write error")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: len(unit), err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("Flush = %v, want full-write error", err)
+	}
+	if len(sink.buffer) != 0 {
+		t.Fatalf("buffer retained %d bytes after file accepted the whole unit", len(sink.buffer))
+	}
+	assertContents(t, dir, "active", string(unit))
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, fault) {
+		t.Fatalf("diagnostics = %+v", got)
+	}
+}
+
+func TestFlushInvalidInternalBoundaryFailsClosedBeforeWriting(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ends []int
+	}{
+		{name: "missing boundary"},
+		{name: "zero boundary", ends: []int{0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testDir(t)
+			path := filepath.Join(dir, "active")
+			sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 8}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sink.Close() })
+			sink.activeMu.Lock()
+			sink.buffer = []byte("x")
+			sink.bufferEnds = tc.ends
+			sink.activeMu.Unlock()
+			if err := sink.Flush(); !errors.Is(err, ErrFailed) {
+				t.Fatalf("Flush with invalid internal boundary = %v, want terminal failure", err)
+			}
+			assertContents(t, dir, "active", "")
+			if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, ErrFailed) {
+				t.Fatalf("diagnostics after invalid boundary = %+v", got)
+			}
+		})
+	}
+}
+
+func TestTimedDeliveryFlushesAfterFirstPendingUnitAndRetriesAfterFailure(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sink.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fault := errors.New("timed flush fault")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &notifyingActiveFile{activeFile: &partialActiveFile{activeFile: file, remaining: 1, prefix: 0, err: fault}, writes: make(chan string, 3)}
+	sink.activeMu.Unlock()
+	timer := newControlledMaintenanceTimer(time.Minute)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
+	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
+	if n, err := sink.Write([]byte("first\n")); n != 6 || err != nil {
+		t.Fatal(n, err)
+	}
+	if got := awaitValue(t, timer.resets); got != time.Minute {
+		t.Fatalf("initial delay reset = %s", got)
+	}
+	if !timer.fire() {
+		t.Fatal("timed delivery timer was not armed")
+	}
+	if got := awaitValue(t, sink.file.(*notifyingActiveFile).writes); got != "first\n" {
+		t.Fatalf("failed timed file write payload = %q, want first attempt", got)
+	}
+	if got := awaitValue(t, timer.resets); got != time.Minute {
+		t.Fatalf("retry delay reset = %s", got)
+	}
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, fault) {
+		t.Fatalf("timed failure diagnostics = %+v", got)
+	}
+	if !timer.fire() {
+		t.Fatal("retry timer was not armed")
+	}
+	if got := awaitValue(t, sink.file.(*notifyingActiveFile).writes); got != "first\n" {
+		t.Fatalf("retry write payload = %q", got)
+	}
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 {
+		t.Fatalf("successful timed retry changed failure history: %+v", got)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-timer.stopped:
+	default:
+		t.Fatal("timed delivery timer was not stopped during Close")
+	}
+	assertContents(t, dir, "active", "first\n")
+}
+
+func TestOpenWiresLowVolumeTimedDelivery(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32, MaxDelay: time.Millisecond}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sink.deliveryDone == nil || sink.deliveryStop == nil {
+		t.Fatal("positive MaxDelay did not create an instance-local worker")
+	}
+	writes := make(chan string, 1)
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &notifyingSignalActiveFile{activeFile: file, writes: writes}
+	sink.activeMu.Unlock()
+	unit := []byte("low volume\n")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	if got := awaitValue(t, writes); got != string(unit) {
+		t.Fatalf("timed delivery payload = %q, want %q", got, unit)
+	}
+	// #nosec G304 -- path is created within this test's private temporary directory.
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, unit) {
+		t.Fatalf("timed delivery file = (%q, %v), want %q", got, err, unit)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sink.deliveryDone:
+	default:
+		t.Fatal("Close returned before joining delivery worker")
+	}
+}
+
+func TestTimedDeliveryStopsAfterTerminalIntegrityFailure(t *testing.T) {
+	dir := testDir(t)
+	sink, err := Open(Config{
+		Filename:  filepath.Join(dir, "active"),
+		WriteMode: WriteModeRecord,
+		Buffer:    BufferPolicy{MaxBytes: 32},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	fault := errors.New("terminal timed rollback failure")
+	rollbackFault := errors.New("truncate denied")
+	sink.activeMu.Lock()
+	file := sink.file
+	wrapped := &notifyingActiveFile{activeFile: &partialActiveFile{activeFile: file, remaining: 1, prefix: 2, err: fault, truncateErr: rollbackFault}, writes: make(chan string, 2)}
+	sink.file = wrapped
+	sink.activeMu.Unlock()
+	timer := newControlledMaintenanceTimer(time.Minute)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
+	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
+	if n, err := sink.Write([]byte("record\n")); n != 7 || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	if got := awaitValue(t, timer.resets); got != time.Minute {
+		t.Fatalf("initial timer = %s", got)
+	}
+	if !timer.fire() {
+		t.Fatal("terminal delivery timer did not arm")
+	}
+	if got := awaitValue(t, wrapped.writes); got != "record\n" {
+		t.Fatalf("timed write payload = %q", got)
+	}
+	awaitSignal(t, done)
+	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, ErrFailed) || !errors.Is(got.Last, fault) || !errors.Is(got.Last, rollbackFault) {
+		t.Fatalf("terminal delivery diagnostics = %+v", got)
+	}
+	select {
+	case delay := <-timer.resets:
+		t.Fatalf("terminal failure scheduled another attempt after initial delay: %s", delay)
+	default:
+	}
+	if err := sink.Close(); !errors.Is(err, ErrFailed) {
+		t.Fatalf("Close after terminal delivery failure = %v", err)
+	}
+}
+
+func TestManagedMaintenanceAndDeliverySchedulingAreIndependent(t *testing.T) {
+	dir := testDir(t)
+	sink, err := OpenManaged(Config{
+		Filename: filepath.Join(dir, "active"),
+		Buffer:   BufferPolicy{MaxBytes: 32, MaxDelay: time.Hour},
+	}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sink.maintenanceDone == nil || sink.deliveryDone == nil || sink.maintenanceDone == sink.deliveryDone {
+		t.Fatal("managed maintenance and buffered delivery do not have separate instance-local workers")
+	}
+	unit := []byte("separate clocks\n")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Maintain(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "")
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", string(unit))
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sink.maintenanceDone:
+	default:
+		t.Fatal("Close returned before joining maintenance worker")
+	}
+	select {
+	case <-sink.deliveryDone:
+	default:
+		t.Fatal("Close returned before joining delivery worker")
+	}
+}
+
+func TestMaintainDoesNotFlushActiveBuffer(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Maintain(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "")
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "pending\n")
+}
+
+func TestMaintainCompressesArchivesWithoutFlushingActiveBuffer(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Gzip: true, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := []byte("completed archived unit\n")
+	if n, err := sink.Write(archived); n != len(archived) || err != nil {
+		t.Fatalf("first buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	pending := []byte("pending active unit\n")
+	if n, err := sink.Write(pending); n != len(pending) || err != nil {
+		t.Fatalf("second buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Maintain(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "")
+	archives := consumerArchiveDirs(t, archiveDir(path))
+	if len(archives) != 1 {
+		t.Fatalf("compressed archives = %d, want 1", len(archives))
+	}
+	gzipPath := filepath.Join(archives[0], gzipArchive)
+	if _, err := os.Stat(gzipPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(archives[0], rawArchive)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("raw archive after successful compression = %v, want removed", err)
+	}
+	assertContents(t, archives[0], gzipArchive, string(gzipBytes(t, archived)))
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", string(pending))
+}
+
+func TestBufferedConcurrentWritesPreserveUnitsWithinSegments(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, MaxBytes: 64, Buffer: BufferPolicy{MaxBytes: 128}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		workers.Add(1)
+		go func(id int) {
+			defer workers.Done()
+			record := []byte(fmt.Sprintf("record-%02d\n", id))
+			if n, err := sink.Write(record); err != nil || n != len(record) {
+				t.Errorf("Write(%d) = (%d, %v)", id, n, err)
+			}
+		}(i)
+	}
+	workers.Wait()
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, segment := range readSegments(t, path) {
+		for _, line := range bytes.Split(segment, []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			if !bytes.HasPrefix(line, []byte("record-")) || len(line) != len("record-00") {
+				t.Fatalf("invalid or split record in segment %q: %q", segment, line)
+			}
+			if seen[string(line)] {
+				t.Fatalf("duplicate record %q", line)
+			}
+			seen[string(line)] = true
+		}
+	}
+	if len(seen) != 32 {
+		t.Fatalf("reconstructed %d records, want 32", len(seen))
+	}
+}
+
+func TestOversizedBufferedUnitBypassesWithoutGrowingBuffer(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	unit := []byte("record-larger-than-buffer")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("oversized bypass Write = (%d, %v)", n, err)
+	}
+	if len(sink.buffer) != 0 || cap(sink.buffer) > 8 {
+		t.Fatalf("oversized unit was retained in buffer: len=%d cap=%d", len(sink.buffer), cap(sink.buffer))
+	}
+	assertContents(t, dir, "active", string(unit))
+}
+
+func TestOversizedBufferedStreamBypassReturnsAcceptedPrefix(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	fault := errors.New("oversized direct stream write")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: 3, err: fault}
+	sink.activeMu.Unlock()
+	unit := []byte("oversized-unit")
+	if n, err := sink.Write(unit); n != 3 || !errors.Is(err, fault) {
+		t.Fatalf("oversized stream Write = (%d, %v), want accepted prefix and native cause", n, err)
+	}
+	assertContents(t, dir, "active", string(unit[:3]))
+	if n, err := sink.Write([]byte("!")); n != 1 || err != nil {
+		t.Fatalf("buffered Write after bypass = (%d, %v)", n, err)
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", string(unit[:3])+"!")
+}
+
+func TestOversizedBufferedUnitsRotateOnlyBetweenUnits(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{
+		Filename: path,
+		MaxBytes: 8,
+		Buffer:   BufferPolicy{MaxBytes: 4},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := []byte("first-oversized-unit")
+	second := []byte("second-oversized-unit")
+	if n, err := sink.Write(first); n != len(first) || err != nil {
+		t.Fatalf("first oversized unit = (%d, %v)", n, err)
+	}
+	if n, err := sink.Write(second); n != len(second) || err != nil {
+		t.Fatalf("second oversized unit after rotation = (%d, %v)", n, err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archives := consumerArchiveDirs(t, archiveDir(path))
+	if len(archives) != 1 {
+		t.Fatalf("archive count = %d, want one whole-unit archive", len(archives))
+	}
+	assertContents(t, archives[0], rawArchive, string(first))
+	assertContents(t, dir, "active", string(second))
+}
+
+func TestBufferedBytesAndBoundaryMetadataStayWithinConfiguredCapacity(t *testing.T) {
+	const capacity = 32
+	sink, err := Open(Config{
+		Filename: filepath.Join(testDir(t), "active"),
+		Buffer:   BufferPolicy{MaxBytes: capacity},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	for i := 0; i < capacity; i++ {
+		if n, err := sink.Write([]byte{'x'}); n != 1 || err != nil {
+			t.Fatalf("one-byte Write %d = (%d, %v)", i, n, err)
+		}
+	}
+	if len(sink.buffer) != capacity || len(sink.buffer) > capacity || len(sink.bufferEnds) != capacity || len(sink.bufferEnds) > capacity {
+		t.Fatalf("buffer bounds: bytes=%d/%d boundaries=%d/%d", len(sink.buffer), capacity, len(sink.bufferEnds), capacity)
+	}
+	if cap(sink.buffer) > capacity || cap(sink.bufferEnds) > capacity {
+		t.Fatalf("allocated capacities exceed configured bounds: bytes=%d boundaries=%d", cap(sink.buffer), cap(sink.bufferEnds))
+	}
+}
+
+func TestTimedDeliveryWorkersExitAcrossRepeatedLifecycleCycles(t *testing.T) {
+	warmDir := testDir(t)
+	warm, err := Open(Config{Filename: filepath.Join(warmDir, "active"), Buffer: BufferPolicy{MaxBytes: 16, MaxDelay: time.Hour}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := warm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	baselineGoroutines := runtime.NumGoroutine()
+	for i := 0; i < 50; i++ {
+		dir := testDir(t)
+		sink, err := Open(Config{Filename: filepath.Join(dir, "active"), Buffer: BufferPolicy{MaxBytes: 16, MaxDelay: time.Hour}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := sink.deliveryDone
+		if err := sink.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("delivery worker did not exit on cycle %d", i)
+		}
+		assertFixtureDescriptors(t, dir, 0)
+	}
+	if got := runtime.NumGoroutine(); got > baselineGoroutines {
+		t.Fatalf("goroutines after 50 timed delivery cycles = %d, baseline %d", got, baselineGoroutines)
+	}
+}
+
+func TestCloseStopsAndJoinsBlockedTimedDelivery(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &blockedDeliveryFile{activeFile: file, entered: entered, release: release}
+	sink.activeMu.Unlock()
+	timer := newControlledMaintenanceTimer(time.Minute)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
+	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
+	if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	if got := awaitValue(t, timer.resets); got != time.Minute {
+		t.Fatalf("initial delay = %s", got)
+	}
+	if !timer.fire() {
+		t.Fatal("delivery timer was not armed")
+	}
+	awaitSignal(t, entered)
+	closed := make(chan error, 1)
+	closeStarted, closeObserved := false, false
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		if !closeStarted {
+			if err := sink.Close(); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if closeStarted && !closeObserved {
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("Close fixture did not finish during cleanup")
+			}
+		}
+	})
+	go func() { closed <- sink.Close() }()
+	closeStarted = true
+	sink.lifeMu.Lock()
+	for sink.lifecycle != lifecycleClosing {
+		sink.lifeCond.Wait()
+	}
+	sink.lifeMu.Unlock()
+	if n, err := sink.Write([]byte("late\n")); n != 0 || !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("Write after Close admission ended = (%d, %v)", n, err)
+	}
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned before blocked timed delivery completed: %v", err)
+	default:
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := awaitValue(t, closed); err != nil {
+		t.Fatal(err)
+	}
+	closeObserved = true
+	assertContents(t, dir, "active", "pending\n")
+}
+
+func readSegments(t *testing.T, path string) [][]byte {
+	t.Helper()
+	var segments [][]byte
+	for _, dir := range consumerArchiveDirs(t, archiveDir(path)) {
+		// #nosec G304 -- dir is a fixture path inside t.TempDir.
+		data, err := os.ReadFile(filepath.Join(dir, rawArchive))
+		if err != nil {
+			t.Fatal(err)
+		}
+		segments = append(segments, data)
+	}
+	// #nosec G304 -- path is created within this test's private temporary directory.
+	active, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segments = append(segments, active)
+	return segments
+}
+
+type replacePathAfterPartialFile struct {
+	activeFile
+	path   string
+	prefix int
+	err    error
+	done   bool
+}
+
+func (f *replacePathAfterPartialFile) Write(p []byte) (int, error) {
+	if f.done {
+		return f.activeFile.Write(p)
+	}
+	f.done = true
+	n, err := f.activeFile.Write(p[:f.prefix])
+	if err != nil {
+		return n, err
+	}
+	if err := os.Remove(f.path); err != nil {
+		return n, err
+	}
+	if err := os.WriteFile(f.path, []byte("replacement"), 0o600); err != nil {
+		return n, err
+	}
+	return n, f.err
+}
+
+type notifyingActiveFile struct {
+	activeFile
+	writes chan string
+}
+
+func (f *notifyingActiveFile) Truncate(size int64) error {
+	truncater, ok := f.activeFile.(activeFileTruncater)
+	if !ok {
+		return errors.New("underlying file cannot truncate")
+	}
+	return truncater.Truncate(size)
+}
+
+type notifyingSignalActiveFile struct {
+	activeFile
+	writes chan<- string
+}
+
+func (f *notifyingSignalActiveFile) Write(p []byte) (int, error) {
+	n, err := f.activeFile.Write(p)
+	f.writes <- string(p)
+	return n, err
+}
+
+type blockedDeliveryFile struct {
+	activeFile
+	entered chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (f *blockedDeliveryFile) Write(p []byte) (int, error) {
+	f.once.Do(func() { close(f.entered) })
+	<-f.release
+	return f.activeFile.Write(p)
+}
+
+func (f *notifyingActiveFile) Write(p []byte) (int, error) {
+	f.writes <- string(p)
+	return f.activeFile.Write(p)
+}

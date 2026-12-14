@@ -57,6 +57,35 @@ flowchart TD
 
 *Publication and cleanup revalidate identities. Ambiguous evidence is preserved.*
 
+## Write-unit integrity and memory buffering
+
+The E07 candidate API treats one call to `Write` as one format-neutral write
+unit. The default `WriteModeStream` returns the file API's accepted prefix.
+`WriteModeRecord` verifies the active file identity and size before and after a
+partial append, truncates only the newly appended prefix, and verifies the
+original size before returning `(0, err)`. If any ownership or size check
+fails, or rollback cannot be verified, `ErrFailed` stops later operations;
+the returned count then identifies only the prefix initially accepted by the
+file API. This is safe only under the trusted single-owner directory
+assumption.
+
+Optional `Buffer.MaxBytes` is a bounded in-memory append buffer, not an archive
+stage or persistent journal. A successful buffered `Write` means the input
+was copied into sink-owned memory. `Flush`, `Sync`, `Rotate`, or `Close`
+delivers pending units using the active segment rules; `Maintain` does not.
+Units remain whole across successful segment rotation. An oversized unit
+bypasses the buffer rather than allocating unbounded storage. Failed flushes
+retain only bytes whose delivery remains pending and are observable through
+`DeliveryDiagnostics`.
+
+Abrupt process termination can lose acknowledged but undelivered memory-buffer
+bytes. It can also occur after a partial append and before in-process record
+rollback. The sink has no record framing, persistent delivery journal, or
+startup rule for repairing arbitrary partial records. Reopening does not
+restore buffered data or establish record-level crash atomicity. `Sync` only
+applies after bytes have reached the file API and does not change these
+process-interruption boundaries.
+
 ## `Maintain` and recovery
 
 `Open` leaves maintenance scheduling to the caller. `OpenManaged` runs the
@@ -77,7 +106,8 @@ process-interruption boundaries. This does not claim power-loss durability.
 
 ## Durability boundaries
 
-- `Write` reports bytes accepted by the file API.
+- In direct mode, `Write` reports bytes accepted by the file API. Buffered
+  `Write` reports bytes copied into sink-owned memory until delivery completes.
 - `Sync` requests synchronization of the active file.
 - Rotation syncs its old active handle; compression syncs staged output.
 - `Close` releases the handle once and reports cleanup. It does not imply

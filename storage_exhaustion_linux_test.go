@@ -88,6 +88,48 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 		assertContents(t, dir, "active", string(payload))
 	})
 
+	t.Run("record append rollback under space exhaustion", func(t *testing.T) {
+		dir := newBoundedTestDir(t, root)
+		path := filepath.Join(dir, "active")
+		initial := []byte("previous-complete-record\n")
+		if err := os.WriteFile(path, initial, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := sink.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		observed := &writeCountActiveFile{activeFile: sink.file}
+		sink.activeMu.Lock()
+		sink.file = observed
+		sink.activeMu.Unlock()
+		filler := fillTmpfsTo(t, dir, 512<<10)
+		payload := bytes.Repeat([]byte("new-complete-record\n"), (2<<20)/20)
+		n, writeErr := sink.Write(payload)
+		if !errors.Is(writeErr, syscall.ENOSPC) {
+			t.Fatalf("record-mode Write error = %v, want native ENOSPC", writeErr)
+		}
+		if n != 0 || errors.Is(writeErr, ErrFailed) {
+			t.Fatalf("record-mode Write = (%d, %v), want successful rollback and recoverable ENOSPC", n, writeErr)
+		}
+		if observed.lastWrite > 0 {
+			t.Logf("native record append accepted a %d-byte prefix before verified rollback", observed.lastWrite)
+		} else {
+			t.Log("native record append accepted zero bytes before ENOSPC; partial-write rollback was not exercised")
+		}
+		assertContents(t, dir, "active", string(initial))
+		filler.release(t)
+		if n, err := sink.Write(payload); n != len(payload) || err != nil {
+			t.Fatalf("record retry after releasing space = (%d, %v), want %d bytes", n, err, len(payload))
+		}
+		assertContents(t, dir, "active", string(append(initial, payload...)))
+	})
+
 	t.Run("compression stage exhaustion preserves raw and retries", func(t *testing.T) {
 		dir := newBoundedTestDir(t, root)
 		path := filepath.Join(dir, "active")
@@ -255,6 +297,25 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 			}
 		}
 	})
+}
+
+type writeCountActiveFile struct {
+	activeFile
+	lastWrite int
+}
+
+func (f *writeCountActiveFile) Write(p []byte) (int, error) {
+	n, err := f.activeFile.Write(p)
+	f.lastWrite = n
+	return n, err
+}
+
+func (f *writeCountActiveFile) Truncate(size int64) error {
+	truncater, ok := f.activeFile.(activeFileTruncater)
+	if !ok {
+		return errors.New("underlying active file cannot truncate")
+	}
+	return truncater.Truncate(size)
 }
 
 func boundedTmpfsStat(t *testing.T, path string) syscall.Statfs_t {

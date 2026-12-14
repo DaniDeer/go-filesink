@@ -14,6 +14,19 @@ type Config struct {
 	MaxBytes  int64
 	Retention RetentionPolicy
 	Gzip      bool
+	WriteMode WriteMode
+	Buffer    BufferPolicy
+}
+
+type WriteMode uint8
+const (
+	WriteModeStream WriteMode = iota
+	WriteModeRecord
+)
+
+type BufferPolicy struct {
+	MaxBytes int
+	MaxDelay time.Duration
 }
 
 type RetentionPolicy struct {
@@ -25,13 +38,21 @@ type RetentionPolicy struct {
 func Open(Config) (*Sink, error)
 func OpenManaged(Config, time.Duration) (*Sink, error)
 func (*Sink) Write([]byte) (int, error)
+func (*Sink) Flush() error
 func (*Sink) Sync() error
 func (*Sink) Rotate() error
 func (*Sink) Maintain() error
 func (*Sink) MaintenanceDiagnostics() MaintenanceDiagnostics
+func (*Sink) DeliveryDiagnostics() DeliveryDiagnostics
 func (*Sink) Close() error
 
 type MaintenanceDiagnostics struct {
+    Count uint64
+    First error
+    Last  error
+}
+
+type DeliveryDiagnostics struct {
     Count uint64
     First error
     Last  error
@@ -46,6 +67,17 @@ documents the current API, including managed maintenance. The earlier
 [v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
 documents the manual-only maintenance release.
 
+`WriteModeStream` and zero buffer capacity preserve the v0.2.0 direct stream
+behavior. `WriteModeRecord` adds verified in-process rollback for a partial
+`Write` unit. A positive `Buffer.MaxBytes` enables bounded native
+segment-aware delivery; `Buffer.MaxDelay` optionally adds one instance-local
+delivery timer, independent of managed maintenance. `Flush` delivers pending
+memory to the file API without synchronization; `Sync` flushes first,
+`Rotate` flushes before changing segments, `Maintain` does not flush, and
+buffered `Close` attempts final delivery before releasing the handle. These
+additive APIs are candidates on this feature branch and are not part of
+published v0.2.0.
+
 ## Ownership overview
 
 The sink has three instance-local synchronization domains: lifecycle admission,
@@ -59,23 +91,64 @@ The [advanced concurrency and locking page](architecture/concurrency.md) records
 the current lock ownership, reservation phases, and remaining contention. The
 [storage page](storage-recovery.md) records archive naming and recovery.
 
+With buffering enabled, `activeMu` also owns the bounded byte buffer and its
+write-unit boundaries. Writes copy input while holding the existing active
+operation serialization; delivery uses the ordinary append and rotation path.
+No second storage engine or outer operation lock is introduced. Optional
+timed delivery adds one joined timer goroutine per sink only when `MaxDelay` is
+positive. Direct mode adds no delivery scheduling resource.
+
+## Record integrity decision
+
+| Alternative | Disposition | Reason |
+| --- | --- | --- |
+| A. Accepted-prefix stream semantics | Retained as the zero-value mode. | Preserves `io.Writer` compatibility and existing v0.2.0 behavior. |
+| B. Bounded completion retries | Rejected. | A retry can fail again, may block, and must account for already accepted bytes; a partial record is not automatically replayed. |
+| C. Controlled rollback | Selected for opt-in record mode. | The sink can verify the active identity and exact pre-write size, then truncate only its newly appended prefix and verify restoration. |
+| D. Fail-stop | Selected when proof fails. | If identity, resulting size, or rollback cannot be established, the sink uses `ErrFailed` and rejects later operations. |
+| E. Retain the unwritten suffix | Used only while buffered data remains owned. | The buffer keeps the unresolved suffix for ordered explicit/timed retry; it is discarded with an observable error if final Close delivery fails. |
+| F. Hybrid | Selected overall. | Direct mode remains stream-compatible; optional record mode rolls back when provable and otherwise fails closed; buffering retains only pending bytes and never replays accepted file bytes. |
+
+Stream accepted-prefix behavior remains the zero-value default for
+compatibility. Blind suffix retries and bounded completion retries were not
+selected: they cannot guarantee the original record reaches the same safe
+file state, may block or fail again, and must not replay bytes the file API
+already accepted. Optional record mode instead verifies active identity and
+size, attempts rollback of only the partial append, and returns zero accepted
+bytes only after the original size is re-established. If verification or
+truncation is uncertain, it reuses terminal `ErrFailed` and rejects later
+operations. It does not add a new error taxonomy.
+
+For buffered stream delivery, the sink retains only the unwritten suffix for
+explicit retry and prevents later units from overtaking it. Buffered record
+delivery preserves complete accepted units, rolls back only an incomplete
+unit, and stops if that rollback is uncertain. This is an in-process policy:
+without persistent framing or a journal, arbitrary record boundaries cannot
+be recovered safely after process interruption. No startup truncation or
+automatic replay is performed.
+
 ```mermaid
 flowchart TD
   accTitle: Caller and sink responsibilities
-  accDescr: Open leaves maintenance scheduling with the caller. OpenManaged opts one worker into the same Sink lifecycle. Both use the same archive maintenance implementation; the library has no global scheduler, rotation queue, or callback.
+  accDescr: Open leaves maintenance scheduling with the caller. OpenManaged opts one maintenance worker into the same Sink lifecycle. Optional Buffer.MaxDelay adds a separate delivery timer; zero buffer capacity adds none. Maintenance and delivery share the Sink owner but have separate timing and error snapshots.
 
   Caller["Application / caller<br/>Chooses timing<br/>Owns error reporting"]
-  API["go-filesink Sink API<br/>Open · Write · Sync · Rotate · Maintain · Close<br/>Synchronous calls"]
+  API["go-filesink Sink API<br/>Open · Write · Flush · Sync · Rotate · Maintain · Close<br/>Synchronous operations"]
   Active["Active-file ownership<br/>One handle · append · sync · rotate"]
+  Buffer["Optional bounded delivery buffer<br/>Write-unit boundaries · activeMu"]
   Store["Archive-store ownership<br/>Verified namespace · reservations · inventory"]
   Scheduler["Caller schedule<br/>Open only"]
-  Managed["One instance-local timer<br/>OpenManaged only"]
+  Managed["Maintenance timer<br/>OpenManaged only"]
+  DeliveryTimer["Delivery timer<br/>Buffer.MaxDelay > 0 only"]
   Maintain["Explicit Maintain call"]
   Transform["Finite verified transformation work set<br/>Recovery · compression"]
   Retention["Separate final retention transaction<br/>Current completed archive inventory<br/>Includes later rotations"]
 
   Caller --> API
   API --> Active
+  API --> Buffer
+  Buffer -->|Flush · Sync · Rotate · capacity| Active
+  DeliveryTimer -->|admitted flush| Buffer
   API --> Store
   Scheduler -->|calls| Maintain
   Managed -->|admits same operation| Maintain
@@ -85,7 +158,7 @@ flowchart TD
   Retention --> Store
 ```
 
-*The finite transformation set covers recovery and compression. After it completes, retention uses a separately validated current inventory, including completed archives created since the set was captured. `Open` is caller-scheduled; `OpenManaged` opts into one instance-local fixed-delay worker. There is no rotation trigger, global scheduler, or implicit initial or final pass.*
+*The finite transformation set covers recovery and compression. After it completes, retention uses a separately validated current inventory, including completed archives created since the set was captured. Maintenance scheduling and optional delivery timing are separate responsibilities. Direct mode creates no delivery worker; `OpenManaged` owns its maintenance timer, while positive `Buffer.MaxDelay` owns a distinct delivery timer. There is no rotation trigger, global scheduler, or implicit initial or final maintenance pass.*
 
 ```mermaid
 flowchart TD

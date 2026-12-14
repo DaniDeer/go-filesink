@@ -24,9 +24,10 @@ func filesystemRotation() rotationOps {
 	return rotationOps{os.Mkdir, os.Link, os.Remove, openOSFile}
 }
 
-// Rotate publishes a nonempty active file as a raw archive and creates an
-// empty active file. On success the archived bytes are no longer writable
-// through the sink. An empty active file is left in place.
+// Rotate delivers pending buffered units, if any, then publishes a nonempty
+// active file as a raw archive and creates an empty active file. On success the
+// archived bytes are no longer writable through the sink. An empty active file
+// is left in place. A delivery failure leaves the rotation unstarted.
 func (s *Sink) Rotate() error {
 	if err := s.admit("rotate", false); err != nil {
 		return err
@@ -35,6 +36,13 @@ func (s *Sink) Rotate() error {
 
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
+	if err := s.operationError("rotate"); err != nil {
+		return err
+	}
+	if err := s.flushBufferLocked(); err != nil {
+		s.recordDeliveryFailure(err)
+		return err
+	}
 	s.storeMu.Lock()
 	defer s.storeMu.Unlock()
 	if err := s.operationErrorLocked("rotate"); err != nil {
