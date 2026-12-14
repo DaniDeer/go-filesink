@@ -55,15 +55,15 @@ fairness, latency, hard-quota, or power-loss target is claimed.
 
 ## E07 delivery and integrity characterization
 
-The E07 campaign compared published v0.2.0 at commit
-`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d` with the candidate implementation
-working tree based on `64352d715c9263d8c2a4ec809e26070e5b36d5b8`. The
-candidate tree hash was not captured before those runs, so these measurements
-are descriptive evidence for that working tree, not a revision-exact result
-for the final submitted commit. The same `delivery_compat_benchmark_test.go`
-was run in both checkouts. Candidate-only benchmarks separately covered record
-mode, native buffered acknowledgment and completion, JSON logging, and
-automatic rotation.
+The final-head E07 rerun compared published v0.2.0 at commit
+`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`, tree
+`f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`, with candidate PR #36 commit
+`4e28e0b8687f5b96164b727a25d7f5c78c22d71e`, tree
+`477a2920408afbacedff715a074fd99e9746c73c`. Both sides used the same
+`delivery_compat_benchmark_test.go`; candidate-only benchmarks separately
+covered record mode, native buffered acknowledgment and completion, JSON
+logging, and automatic rotation. This rerun supersedes the earlier candidate
+working-tree samples whose source-tree hash was not captured.
 
 Environment: Linux AMD64, kernel `6.18.64`, AMD EPYC 9V45 host CPU, cgroup
 quota 4 CPUs, memory limit 32 GiB, `GOMAXPROCS=1` or `2`, Nix 2.34.0, Go
@@ -78,8 +78,8 @@ individual-write percentile. Ranges are across repetitions, not confidence
 intervals. The shared guest caused outliers, especially with two runnable
 processors.
 
-The paired runs used the following command shape in each checkout; the
-v0.2.0 checkout ran only the common `BenchmarkCompat*` subset:
+The paired runs used the following command shape in each exact source
+checkout; v0.2.0 ran only the common `BenchmarkCompat*` subset:
 
 ```sh
 GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
@@ -95,12 +95,12 @@ in parentheses:
 
 | Record | GOMAXPROCS | v0.2.0 direct | Candidate direct |
 | --- | ---: | ---: | ---: |
-| 128 B | 1 | 338 (316–356) | 323 (319–329) |
-| 1 KiB | 1 | 542 (467–683) | 458 (421–467) |
-| 4 KiB | 1 | 1,014 (850–1,164) | 780 (769–1,038) |
-| 128 B | 2 | 361 (332–719) | 325 (321–607) |
-| 1 KiB | 2 | 513 (430–551) | 448 (427–535) |
-| 4 KiB | 2 | 877 (800–1,019) | 814 (773–1,118) |
+| 128 B | 1 | 432 (376–437) | 344 (322–349) |
+| 1 KiB | 1 | 566 (499–672) | 469 (447–509) |
+| 4 KiB | 1 | 1,169 (941–1,245) | 915 (869–1,908) |
+| 128 B | 2 | 364 (354–378) | 343 (334–464) |
+| 1 KiB | 2 | 520 (474–591) | 528 (477–617) |
+| 4 KiB | 2 | 966 (929–1,286) | 1,074 (983–1,166) |
 
 This did not show a consistent direct-mode regression. The medians are close,
 the ranges overlap, and the shared overlay produced large outliers, so these
@@ -114,12 +114,11 @@ the final flush. “Complete” includes the final `Flush` and does not call `Sy
 
 | Input | Direct | Record rollback | External byte buffer, complete | Native buffer, ack | Native buffer, complete | Native buffer + record, complete |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 128 B | 354 / 366 | 1,518 / 1,452 | 25* / 38 | 82 / 103 | 82 / 108 | 99 / 134 |
-| 1 KiB | 509 / 571 | 1,622 / 1,547 | 144 / 183 | 197 / 240 | 217 / 223 | 336 / 378 |
-| 4 KiB | 865 / 898 | 1,917 / 1,902 | 555* / 568 | 587 / 604 | 610 / 601 | 1,141 / 1,149 |
+| 128 B | 343 / 475 | 1,421 / 1,497 | 21 / 25 | 80 / 88 | 83 / 92 | 106 / 104 |
+| 1 KiB | 488 / 493 | 1,753 / 1,630 | 165 / 164 | 241 / 232 | 234 / 230 | 431 / 363 |
+| 4 KiB | 1,132 / 1,041 | 1,958 / 2,166 | 639 / 762 | 797 / 704 | 752 / 687 | 1,281 / 1,203 |
 
-`*` marks a point with at least one large shared-host outlier; see raw
-repetitions. “Complete” times the final `Flush`; “Ack” stops timing after
+“Complete” times the final `Flush`; “Ack” stops timing after
 successful in-memory acceptance and flushes outside the timed interval. Record
 mode pays for active identity and size checks even when a write succeeds.
 Native buffering improves measured acknowledgement latency over direct
@@ -135,7 +134,7 @@ columns above (\`GOMAXPROCS=1\` / \`2\`):
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 128 B | 0 / 0 | 512 / 512 | 0 / 0 | 17 / 17 | 17 / 17 | 25 / 25 |
 | 1 KiB | 0 / 0 | 512 / 512 | 0 / 0 | 15 / 15 | 15 / 15 | 81 / 81 |
-| 4 KiB | 0 / 0 | 512 / 512 | 0 / 0 | 12 / 12 | 12 / 12 | 276 / 268 |
+| 4 KiB | 0 / 0 | 512 / 512 | 0 / 0 | 12 / 12 | 12 / 12 | 276 / 276 |
 
 \`allocs/op\` was zero for the listed paths except record rollback (3) and
 4 KiB native-buffer plus record mode (1). These are Go benchmark amortized
@@ -148,24 +147,24 @@ native “complete” case includes one final flush after all producers join.
 
 | GOMAXPROCS | Producers | v0.2.0 direct | Candidate direct | Native buffer ack | Native buffer complete |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 435 | 439 | 197 | 211 |
-| 1 | 4 | 437 | 457 | 201 | 216 |
-| 1 | 16 | 477 | 444 | 219 | 205 |
-| 2 | 1 | 470 | 575 | 205 | 203 |
-| 2 | 4 | 637 | 546 | 236 | 245 |
-| 2 | 16 | 618 | 598 | 332 | 300 |
+| 1 | 1 | 473 | 446 | 219 | 212 |
+| 1 | 4 | 487 | 460 | 226 | 214 |
+| 1 | 16 | 451 | 448 | 674 | 306 |
+| 2 | 1 | 483 | 480 | 219 | 240 |
+| 2 | 4 | 584 | 649 | 317 | 348 |
+| 2 | 16 | 629 | 594 | 332 | 365 |
 
 Two-processor runs were more variable and do not establish significance. The
-The paired standard `slog.JSONHandler` direct benchmark measured 571/550 ns
-(v0.2.0/candidate) at `GOMAXPROCS=1` and 550/608 ns at `GOMAXPROCS=2`.
-Candidate record-integrity writes measured 1,621/1,642 ns, and native buffered
-complete delivery measured 244/259 ns at `GOMAXPROCS=1`/`2`. The buffered
+The paired standard `slog.JSONHandler` direct benchmark measured 571/563 ns
+(v0.2.0/candidate) at `GOMAXPROCS=1` and 590/601 ns at `GOMAXPROCS=2`.
+Candidate record-integrity writes measured 1,643/1,766 ns, and native buffered
+complete delivery measured 244/263 ns at `GOMAXPROCS=1`/`2`. The buffered
 complete case includes the final flush and validates exact stored JSON bytes;
 logger convenience methods still do not expose handler errors.
 
 Automatic-rotation measurements used 512-byte units, a 16 KiB threshold, and
 an 8 KiB native buffer. At `GOMAXPROCS=1`, direct and native buffered medians
-were 15.9 and 14.1 µs/op; at `GOMAXPROCS=2`, 13.5 and 14.0 µs/op. Both
+were 19.7 and 15.8 µs/op; at `GOMAXPROCS=2`, 14.8 and 13.5 µs/op. Both
 reconstructed all bytes into complete units, averaged 0.032 segments per
 Write, and filled segments to 97.66% on average. This synthetic setup does
 not establish a general rotation speedup or archive-utilization guarantee.
@@ -187,8 +186,10 @@ flush costs. They do not set a consumer latency target. They support retaining
 the small optional feature for its delivery and segment-integrity semantics,
 not a universal performance claim.
 
-Raw outputs and a checksummed environment manifest are retained outside the
-public repository under `/workspace/gfsc6-private/e07-record-delivery-20261214`.
-The implementation report includes the exact command, source identities,
-repetition summaries, and raw artifact SHA-256 values; no raw dataset is
-published here.
+The final-head raw outputs and checksummed environment manifest are retained
+outside the public repository under
+`/workspace/gfsc6-private/e07-record-delivery-20261214/final-head-4e28`.
+Each matrix point has five 1,000-operation repetitions; the ranges are the
+observed run-average `ns/op` values, not confidence intervals or per-write
+latencies. The private manifest records source identities and all raw SHA-256
+values; no raw dataset is published here.
