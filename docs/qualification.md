@@ -268,8 +268,10 @@ confirmed that the test wrapper also needed to forward truncation and that a
 sharing-failure fixture must close its sink before `TempDir` cleanup. The
 correction opens a second non-append handle, verifies that it identifies the
 owned active file, then truncates through it and preserves handle-close errors.
-Windows tests also verify native sharing behavior where an open append handle
-prevents replacement of the active path. Windows passed on pre-correction head
+The Windows rotation and compression tests assert native sharing violations.
+The replacement fixture in `sink_test.go` accepts any removal error and only
+confirms that the still-owned active file remains usable; it does not identify
+the removal error as a sharing violation. Windows passed on pre-correction head
 `f7fe697`; that result remains evidence for that revision only. The first two
 failed Windows results remain historical and are not counted as acceptance.
 The focused timer and retry corrections require fresh final-head validation.

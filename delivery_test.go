@@ -258,10 +258,10 @@ func TestBufferedRecordZeroWriteReplacementFailsClosed(t *testing.T) {
 	sink.activeMu.Unlock()
 	flushErr := sink.Flush()
 	if runtime.GOOS == "windows" {
-		// The open append handle denies deletion, so the path remains owned and
-		// the zero-byte failure is retryable rather than an identity mismatch.
+		// Path removal failed while the append handle was open, so the path
+		// remains owned and the zero-byte failure is retryable.
 		if flushErr == nil || errors.Is(flushErr, ErrFailed) {
-			t.Fatalf("Flush after Windows denied replacement = %v, want retryable sharing error", flushErr)
+			t.Fatalf("Flush after Windows removal failure = %v, want retryable error", flushErr)
 		}
 		assertContents(t, dir, "active", "")
 		if err := sink.Flush(); err != nil {
@@ -331,10 +331,10 @@ func TestRecordModeDoesNotTruncateReplacementPath(t *testing.T) {
 	sink.activeMu.Unlock()
 	n, writeErr := sink.Write([]byte("record\n"))
 	if runtime.GOOS == "windows" {
-		// Windows denies unlinking an actively owned file. The partial prefix is
-		// therefore rolled back through the verified secondary truncate handle.
+		// Path removal failed while the file was actively owned. The partial
+		// prefix is therefore rolled back through the verified truncate handle.
 		if n != 0 || writeErr == nil || errors.Is(writeErr, ErrFailed) {
-			t.Fatalf("Write after Windows denied replacement = (%d, %v), want retryable rollback", n, writeErr)
+			t.Fatalf("Write after Windows removal failure = (%d, %v), want retryable rollback", n, writeErr)
 		}
 		assertContents(t, dir, "active", "")
 		if n, err := sink.Write([]byte("record\n")); n != len("record\n") || err != nil {

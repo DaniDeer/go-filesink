@@ -209,15 +209,15 @@ func TestRecordModeRejectsReplacementBeforeWriting(t *testing.T) {
 		if runtime.GOOS != "windows" {
 			t.Fatal(err)
 		}
-		// Go's Windows append handle does not grant delete sharing. Verify the
-		// native sharing boundary and confirm the still-owned file remains usable.
+		// Removal failed while the append handle was open. Confirm that the
+		// still-owned file remains usable without assuming the native error cause.
 		unit := []byte("still owned\n")
 		if n, writeErr := sink.Write(unit); n != len(unit) || writeErr != nil {
-			t.Fatalf("Write after Windows denied replacement = (%d, %v)", n, writeErr)
+			t.Fatalf("Write after Windows removal failure = (%d, %v)", n, writeErr)
 		}
 		assertContents(t, dir, "active", string(unit))
 		if err := sink.Close(); err != nil {
-			t.Fatalf("Close after Windows denied replacement = %v", err)
+			t.Fatalf("Close after Windows removal failure = %v", err)
 		}
 		return
 	}
