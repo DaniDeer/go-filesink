@@ -1,13 +1,21 @@
 # Roadmap and current status
 
-## Standalone release
+## Standalone releases
 
-go-filesink v0.1.0 is published and qualified for standalone use within the
-scope in the [qualification record](qualification.md). The release tag points
-to commit `2952a873c7ac999bd4e395ba689e0928c551303b`, tree
-`5794587d9096b43695637c0796fc34811b6cf0e7`. Final hosted qualification and
-Pages deployment passed in [workflow 49272076851](https://github.com/DaniDeer/go-filesink/actions/runs/49272076851).
-See the [release record](release.md) for post-publication verification.
+v0.1.0 is published and qualified within the scope in the
+[qualification record](qualification.md). Its tag points to
+`2952a873c7ac999bd4e395ba689e0928c551303b`, tree
+`5794587d9096b43695637c0796fc34811b6cf0e7`; final qualification and Pages
+passed in [workflow 49272076851](https://github.com/DaniDeer/go-filesink/actions/runs/49272076851).
+
+v0.2.0 is in release preparation. Merged main
+`39821522f358bb6b7cb389ff110070f13ba525f4`, tree
+`9c29475bf0b2809befbfd97d15b06559af25d2f3`, includes managed maintenance
+from PR #31. The merged-main workflow
+[49316927289](https://github.com/DaniDeer/go-filesink/actions/runs/49316927289)
+passed canonical, Go 1.26.2, all native checks, and Pages. This preparation
+does not publish or tag v0.2.0; owner publication approval remains separate.
+See [release readiness](release.md).
 
 ## GFS-E04: go-logx integration design
 
@@ -20,16 +28,20 @@ buffering, error observation, and shutdown policy.
 
 ## GFS-E05.2: managed maintenance
 
-Implementation and local functional qualification are complete on
-`gfse05-managed-maintenance`. The approved design adds `OpenManaged` and
-bounded `MaintenanceDiagnostics` while retaining manual `Open`, one `Sink`
-owner, periodic-only fixed-delay scheduling, and the existing Alternative C
-operation locks. Local coverage is 90.4%; local vulnerability-feed access
-timed out through the proxy, while all six hosted canonical gates and all
-required native/minimum-Go checks passed on PR #31 head
-`fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`. CodeRabbit review and owner
-acceptance remain open. See the [qualification record](qualification.md) for
-exact evidence.
+Implemented and merged by PR #31 at head
+`0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e`; merge commit
+`39821522f358bb6b7cb389ff110070f13ba525f4`. The accepted design retains
+manual `Open`, one `Sink` owner, periodic-only fixed-delay scheduling, and
+the existing Alternative C synchronization. Hosted checks and Pages passed.
+See the [qualification record](qualification.md).
+
+## GFS-E06: structured error architecture
+
+Owner accepted the existing idiomatic Go error contract for v0.2.0: existing
+sentinels, standard-library path/filesystem errors, native causes, wrapping,
+and `errors.Join`. No typed error API, sentinel taxonomy, or stable operation
+enumeration is added. Operation classification and observer/statistics designs
+remain deferred until concrete consumer requirements are established.
 
 ## GFS-11: integration implementation
 
@@ -42,4 +54,6 @@ go-logx or hyperv-connect.
 Large archive inventories can increase maintenance validation cost. Future
 profiling and any further workload qualification should use real consumer
 requirements; no latency, fairness, convergence, or physical storage-quota
-guarantee is implied. See the [performance characterization](performance.md).
+guarantee is implied. Stable public operation classification and optional
+observer/statistics APIs are also deferred until a concrete consumer need is
+established. See the [performance characterization](performance.md).

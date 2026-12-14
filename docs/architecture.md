@@ -40,9 +40,10 @@ type MaintenanceDiagnostics struct {
 
 The package also exports `ErrFailed` for terminal active-file failure and
 `ErrRetentionUnsatisfied` for a nonterminal retention shortfall. See
-[operations](operations.md) for behavioral contracts and the
-[API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink) for Go
-documentation.
+[operations](operations.md) for behavioral contracts. The
+[published v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
+covers the released API; the managed API is in the v0.2.0 candidate and will
+appear at its versioned Go Reference after publication.
 
 ## Ownership overview
 

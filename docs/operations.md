@@ -32,7 +32,10 @@ before calling `Close`; Close cannot stop a scheduler the caller created.
 With `OpenManaged`, choose a positive interval
 using archive growth, temporary disk capacity, and the acceptable contention
 of inventory and retention transactions. Scheduled passes retry
-nonterminal failures at the next interval and stop after terminal `ErrFailed`.
+a nonterminal failure at the next interval. The worker stops only after one
+of its own scheduled executions returns an error matching terminal
+`ErrFailed`; an explicit `Maintain` result does not directly stop it, and its
+next scheduled pass may observe and record another terminal failure.
 A maintenance pass captures a finite verified transformation set; later
 archives are not added to that set. They are still counted by the final
 retention inventory. With gzip enabled, those raw archives are not eligible
@@ -64,6 +67,17 @@ accepted prefix; account for the returned count.
 flush, sync, and close errors through an application-owned path that does not
 recursively log through the same failing sink. In managed mode, inspect
 `MaintenanceDiagnostics` for admitted maintenance failures.
+
+The public error contract remains idiomatic Go: `ErrFailed` identifies
+terminal active-file failure, `ErrRetentionUnsatisfied` identifies a
+nonterminal retention shortfall, and standard filesystem, path, I/O, and
+native errors preserve their `errors.Is`/`errors.As` causes. Multiple cleanup
+or operation failures use `errors.Join`. GFS-E06 review accepted this design
+for v0.2.0; there is no additional typed error API or stable operation/phase
+enumeration. Do not parse error messages or treat current `fs.PathError.Op`
+strings as a stable phase vocabulary. Future operation classification and
+observer/statistics requirements remain deferred until a concrete consumer
+need is established.
 
 ## Shutdown
 

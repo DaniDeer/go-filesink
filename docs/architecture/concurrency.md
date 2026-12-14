@@ -38,8 +38,11 @@ instance-local timer worker only after acquisition and lifecycle initialization
 succeed. Scheduled and explicit calls share lifecycle admission and the same
 single-flight maintenance path. A scheduled pass begins after one interval;
 the next delay begins after it completes. No ticks accumulate during a pass.
-The worker retries nonterminal errors at the next interval and stops after an
-admitted result matching `ErrFailed`.
+The worker retries nonterminal errors at the next interval and stops after
+one of its own scheduled executions returns an error matching `ErrFailed`. An
+explicit `Maintain` call returning `ErrFailed` does not directly stop the
+worker; its next scheduled pass can observe and record another terminal
+failure.
 
 ## Rotation
 

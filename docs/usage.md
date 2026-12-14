@@ -7,11 +7,13 @@ go get github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
 The module path is `github.com/DaniDeer/go-filesink`; import it as package
-`filesink`. See the [API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink).
-The published v0.1.0 API has manual `Open` and `Maintain` only. The
-`OpenManaged` and `MaintenanceDiagnostics` APIs documented below are
-unreleased changes on this branch; they are not available after installing
-v0.1.0 and require a later published release.
+`filesink`. The [published v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
+covers `Open`, `Write`, `Sync`, `Rotate`, `Maintain`, and `Close`; maintenance
+scheduling is exclusively caller-managed in that release. The v0.2.0
+candidate adds `OpenManaged` and `MaintenanceDiagnostics`. They are not
+available from v0.1.0. After v0.2.0 is published, install it with
+`go get github.com/DaniDeer/go-filesink@v0.2.0` and use the
+[v0.2.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
 
 ## Acquire a sink
 
@@ -47,6 +49,11 @@ are disabled unless supplied.
 | `Gzip` | Enables raw archive compression during explicit or scheduled `Maintain`; default false. |
 
 ## Managed maintenance
+
+The following API and example are included in the v0.2.0 release candidate;
+they require that release or a newer version and cannot be compiled against
+the published v0.1.0 tag. The implementation is documented in
+[`managed_maintenance.go`](https://github.com/DaniDeer/go-filesink/blob/main/managed_maintenance.go).
 
 `Open` remains fully manual and creates no timer or worker. To opt in to
 instance-local fixed-delay maintenance, use `OpenManaged` with a positive
