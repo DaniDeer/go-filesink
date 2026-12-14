@@ -124,16 +124,30 @@ the independent checksum check owns its own temporary directory and cleanup.
    ```sh
    set -eu
    work="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-v020-smoke.XXXXXX")"
-   trap 'rm -rf "$work"' EXIT
-   cd -P "$work"
-   work="$(pwd -P)"
-   go mod init example.com/go-filesink-v020-smoke
+   work="$(cd -P "$work" && pwd -P)"
+   module_cache="$work/.module-cache"
+   export GOMODCACHE="$module_cache"
    export GOWORK=off
+   export GOTOOLCHAIN=local
+   mkdir -p "$GOMODCACHE"
+   cleanup() {
+     result=$?
+     cleanup_status=0
+     GOWORK=off GOTOOLCHAIN=local go clean -modcache || cleanup_status=$?
+     rm -rf "$work" || cleanup_status=$?
+     if test "$cleanup_status" -ne 0; then
+       exit "$cleanup_status"
+     fi
+     exit "$result"
+   }
+   trap cleanup EXIT
+   cd -P "$work"
+   go mod init example.com/go-filesink-v020-smoke
    export GOPROXY=https://proxy.golang.org
    export GONOPROXY=none
    export GOSUMDB=sum.golang.org
    export GONOSUMDB=none
-   export GOTOOLCHAIN=local
+   go env GOWORK GOPROXY GONOPROXY GOSUMDB GONOSUMDB GOTOOLCHAIN
    go get github.com/DaniDeer/go-filesink@v0.2.0
    test "$(go list -m -f '{{.Version}}' github.com/DaniDeer/go-filesink)" = v0.2.0
    ! grep -Eq '^[[:space:]]*replace[[:space:]]' go.mod
@@ -241,19 +255,30 @@ the independent checksum check owns its own temporary directory and cleanup.
    ```sh
    set -eu
    verify="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-v020-checksum.XXXXXX")"
-   trap 'rm -rf "$verify"' EXIT
-   cd -P "$verify"
-   verify="$(pwd -P)"
-   go mod init example.com/go-filesink-v020-checksum
+   verify="$(cd -P "$verify" && pwd -P)"
+   export GOMODCACHE="$verify/.module-cache"
    export GOWORK=off
+   export GOTOOLCHAIN=local
+   mkdir -p "$GOMODCACHE"
+   cleanup() {
+     result=$?
+     cleanup_status=0
+     GOWORK=off GOTOOLCHAIN=local go clean -modcache || cleanup_status=$?
+     rm -rf "$verify" || cleanup_status=$?
+     if test "$cleanup_status" -ne 0; then
+       exit "$cleanup_status"
+     fi
+     exit "$result"
+   }
+   trap cleanup EXIT
+   cd -P "$verify"
+   go mod init example.com/go-filesink-v020-checksum
    export GOPROXY=https://proxy.golang.org
    export GONOPROXY=none
    export GOSUMDB=sum.golang.org
    export GONOSUMDB=none
-   export GOTOOLCHAIN=local
-   export GOMODCACHE="$PWD/.module-cache"
-   mkdir -p "$GOMODCACHE"
    test ! -f go.sum
+   go env GOWORK GOPROXY GONOPROXY GOSUMDB GONOSUMDB GOTOOLCHAIN
    go mod download -x -json github.com/DaniDeer/go-filesink@v0.2.0 \
      > download.json 2> download.trace
    grep -F 'proxy.golang.org/github.com/!dani!deer/go-filesink/@v/v0.2.0.' download.trace
@@ -266,8 +291,9 @@ the independent checksum check owns its own temporary directory and cleanup.
    The separate module has no prior checksum entries, the fresh download trace
    must show the checksum database lookup, and the JSON and nonempty cache
    files establish the downloaded module ZIP and `go.mod`. Record `Sum` and
-   `GoModSum`. Preserve TLS and checksum verification; do not use direct-fetch
-   fallback or local replacements.
+   `GoModSum`, the printed proxy and checksum-database trace lines, and the
+   explicit `go env` settings in the release record. Preserve TLS and checksum
+   verification; do not use direct-fetch fallback or local replacements.
 4. Verify the indexed package at
    [pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
    Confirm the version, module identity, public API, and MIT license. If
@@ -285,7 +311,8 @@ roadmap. Remove candidate-only warnings from current documentation and make
 v0.2.0 the presented published release while retaining v0.1.0 as historical
 qualification evidence. Record the actual v0.2.0 tag, commit and tree, hosted
 qualification workflow, public consumer result, module `Sum` and `GoModSum`,
-and pkg.go.dev indexing status. Validate and deploy that documentation update
+independent checksum-lookup evidence, and pkg.go.dev indexing status. Validate
+and deploy that documentation update
 through the existing documentation workflow. This is a separate post-publication
 workflow step, not part of candidate preparation.
 
