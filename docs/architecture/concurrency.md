@@ -10,7 +10,7 @@ shutdown.
 | Domain | Owns | Rules |
 | --- | --- | --- |
 | Lifecycle (`lifeMu`) | Open/closing/closed state, admission, admitted-operation count, single-flight `Maintain`, maintenance and delivery diagnostic snapshots, cached `Close` result, worker handles. | Released before filesystem work, timer waits, or worker joins. `Close` closes admission, wakes queued maintenance callers, stops/joins enabled workers, drains admitted work, and publishes one cleanup result. |
-| Active (`activeMu`) | Active handle, canonical path, accepted size, optional bounded delivery bytes and write-unit boundaries. | Serializes `Write`, `Flush`, `Sync`, `Close` cleanup, and the complete rotation transaction. |
+| Active (`activeMu`) | Active handle, canonical path, accepted size, optional bounded delivery bytes and write-unit boundaries. | Serializes `Write`, `Flush`, `Sync`, `Close` cleanup, and the complete rotation transaction. A failed delivery records diagnostics under `lifeMu` before releasing `activeMu`. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
 ```mermaid
@@ -27,7 +27,12 @@ flowchart TD
   Store -. "maintenance phases" .-> Stream
 ```
 
-*`lifeMu` is not held during filesystem work. Maintenance never takes `activeMu` while holding `storeMu`.*
+*`lifeMu` is not held during filesystem work, operation-lock acquisition, or worker joins. Maintenance never takes `activeMu` while holding `storeMu`.*
+
+For delivery failures, the owning operation briefly acquires `lifeMu` while it
+still holds `activeMu`, after the filesystem attempt has returned. This keeps
+`DeliveryDiagnostics.Last` in serialized attempt order. No path holds `lifeMu`
+while acquiring `activeMu` or `storeMu`.
 
 The zero-value `Sink` is closed and cannot be reopened. `Open` returns a new
 instance. Terminal active health is distinct from lifecycle closure. In the
