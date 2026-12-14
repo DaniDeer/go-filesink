@@ -49,17 +49,50 @@ The [advanced concurrency and locking page](architecture/concurrency.md) records
 the current lock ownership, reservation phases, and remaining contention. The
 [storage page](storage-recovery.md) records archive naming and recovery.
 
-![System overview: the caller owns scheduling and error reporting; the Sink owns one active file and its sibling archive store; maintenance synchronously compresses, recovers, and retains archives without an internal worker.](assets/diagrams/system-ownership.svg)
+```mermaid
+flowchart TD
+  accTitle: Caller and sink responsibilities
+  accDescr: The caller owns maintenance scheduling and error reporting. The sink owns active-file operations and its sibling archive store. It has no internal worker, timer, or queue.
+
+  Caller["Application / caller<br/>Chooses timing<br/>Owns error reporting"]
+  API["go-filesink Sink API<br/>Open · Write · Sync · Rotate · Maintain · Close<br/>Synchronous calls"]
+  Active["Active-file ownership<br/>One handle · append · sync · rotate"]
+  Store["Archive-store ownership<br/>Verified namespace · reservations · inventory"]
+  Scheduler["Caller-owned schedule"]
+  Maintain["Explicit Maintain call"]
+  Work["Finite verified work set<br/>Recovery · compression · retention"]
+
+  Caller --> API
+  API --> Active
+  API --> Store
+  Scheduler -->|calls| Maintain
+  Maintain --> Work
+  Work --> Store
+```
 
 *The caller decides when to maintain and how to report errors. The sink owns file operations and archive transitions; it creates no worker, timer, or queue.*
 
-![Lifecycle flow from Open through Write, Sync, Rotate, Maintain, and Close. ErrRetentionUnsatisfied is nonterminal; ErrFailed requires closing and explicitly opening a new Sink.](assets/diagrams/lifecycle.svg)
+```mermaid
+flowchart TD
+  accTitle: Sink lifecycle and error states
+  accDescr: Open acquires a new Sink. Admitted operations run until Close stops admission and drains them. ErrRetentionUnsatisfied is nonterminal; ErrFailed is terminal for that instance and requires explicit reopening after Close.
 
-*Operations are explicit. Close drains and releases resources; it does not implicitly synchronize or maintain.*
+  Open["Open(Config)<br/>Acquire a new Sink"] --> Ready["Open lifecycle<br/>Operations may be admitted"]
+  Ready --> Operation["Write · Sync · Rotate · Maintain"]
+  Operation -->|success| Ready
+  Operation -->|ErrRetentionUnsatisfied| Ready
+  Operation -->|ErrFailed| Failed["Terminal active health"]
+  Ready --> Close["Close<br/>Stop admission · drain admitted work"]
+  Failed --> Close
+  Close --> Closed["Closed<br/>Release handle · cache cleanup result"]
+  Closed -. "explicit new acquisition" .-> Open
+```
 
-![Nonterminal errors can leave a sink usable; terminal ErrFailed stops destructive work, requires Close, and can be followed by explicit Open. Ambiguous archive evidence is preserved.](assets/diagrams/failure-recovery.svg)
+*Close releases resources. It does not implicitly synchronize or maintain.*
 
-*Policy and I/O results remain distinct from terminal loss of active-file health. Recovery preserves ambiguous archive evidence, and logical retention is not a physical disk quota.*
+Policy and I/O causes remain distinguishable from terminal `ErrFailed` health.
+Maintenance preserves ambiguous archive evidence, and logical retention limits
+are not a physical disk quota.
 
 ## Qualification scope
 

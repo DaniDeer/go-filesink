@@ -33,9 +33,29 @@ no-replace hard link. The verified stage alias is removed before the raw
 name. Failures preserve the original raw archive where ownership can be
 proved, and ambiguous evidence is left for inspection.
 
-![Storage layout: active file beside a hidden sibling archive directory containing the format marker and timestamped sequence segments; each segment may contain raw, raw.gz.tmp, or published raw.gz files.](assets/diagrams/archive-layout.svg)
+```mermaid
+flowchart TD
+  accTitle: Active file and archive namespace
+  accDescr: The active file is outside a sibling hidden archive directory. The directory has a version marker and timestamped sequence segment directories. A segment may contain raw, an exclusive raw.gz.tmp stage, or a published raw.gz archive.
 
-*The gzip stage is exclusive. Publication creates a no-replace hard-link alias; after identity checks, the stage alias is removed before the raw archive.*
+  Active["service.log<br/>Active file"]
+  Root[".service.log.filesink/<br/>Sibling archive root"]
+  Marker["format<br/>go-filesink/v1 + active basename"]
+  Segment["%020d-YYYYMMDDTHHMMSS.nnnnnnnnnZ/<br/>Sequence + UTC rotation timestamp"]
+  Raw["raw<br/>Original segment bytes"]
+  Stage["raw.gz.tmp<br/>Exclusive streaming stage"]
+  Gzip["raw.gz<br/>Published gzip archive"]
+
+  Active --- Root
+  Root --> Marker
+  Root --> Segment
+  Segment --> Raw
+  Segment --> Stage
+  Stage -->|no-replace hard-link publication| Gzip
+  Gzip -. "then remove verified stage alias before raw" .-> Raw
+```
+
+*Publication and cleanup revalidate identities. Ambiguous evidence is preserved.*
 
 ## `Maintain` and recovery
 

@@ -48,13 +48,12 @@ remove digest pins or automate their replacement.
 
 ### Architecture diagrams
 
-Static SVGs in `docs/assets/diagrams/` are maintained alongside the contracts
-they explain. When an architecture or synchronization contract changes, update
-the affected SVG and its alt text/caption in the same change. Keep diagrams
-self-contained, readable at phone width, and consistent with the authoritative
-architecture pages. Run the canonical documentation gate and inspect the
-rendered site at mobile and desktop widths; do not add a runtime renderer or
-external SVG resource.
+Use concise Mermaid code fences beside the authoritative Markdown contracts.
+When an architecture or synchronization contract changes, update the affected
+diagram and its explanatory text in the same change. Keep diagrams readable at
+phone width and verify them in the Zensical preview. Mermaid rendering is built
+into the pinned Zensical toolchain; do not add an external CDN or another
+renderer.
 
 See [architecture](docs/architecture.md),
 [operations](docs/operations.md),

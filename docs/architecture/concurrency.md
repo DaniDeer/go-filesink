@@ -11,9 +11,21 @@ promise lock-free operations, fairness, bounded latency, or bounded shutdown.
 | Active (`activeMu`) | Active handle, canonical path, accepted size. | Serializes `Write`, `Sync`, `Close` cleanup, and the complete rotation transaction. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
-![Three synchronization domains: lifeMu admits work and drains it at Close; activeMu owns active-file operations; storeMu owns archive identities and namespace. Nested order is activeMu then storeMu; maintenance does not acquire activeMu while holding storeMu.](../assets/diagrams/lock-ownership.svg)
+```mermaid
+flowchart TD
+  accTitle: Synchronization ownership and lock order
+  accDescr: lifeMu owns lifecycle admission and drain accounting and is released before filesystem work. activeMu owns the active file. storeMu owns archive identities and namespace. The only nested operation-lock order is activeMu then storeMu; maintenance uses storeMu alone and never acquires activeMu while holding it.
 
-*Lifecycle admission is separate from filesystem serialization. The only nested operation-lock order is `activeMu` then `storeMu`.*
+  Life["Lifecycle · lifeMu<br/>Admission · in-flight count<br/>Single-flight Maintain · Close result"]
+  Active["Active file · activeMu<br/>Handle · path · accepted size<br/>Write · Sync · Rotate · Close cleanup"]
+  Store["Archive store · storeMu<br/>Current identity · terminal health<br/>Root · marker · sequence · reservations"]
+  Stream["Long compression / recovery stream<br/>Neither operation lock held"]
+
+  Active -->|only nested order| Store
+  Store -. "maintenance phases" .-> Stream
+```
+
+*`lifeMu` is not held during filesystem work. Maintenance never takes `activeMu` while holding `storeMu`.*
 
 The zero-value `Sink` is closed and cannot be reopened. `Open` returns a new
 instance. Terminal active health is distinct from lifecycle closure. Ordinary
@@ -52,7 +64,37 @@ before revalidating and performing destructive namespace transitions.
 Recognized raw-plus-stage recovery without a published gzip need not release
 the store lock for a long comparison.
 
-![Maintain admits one caller, captures a finite verified work set, reserves and opens each segment under storeMu, streams outside operation locks, then revalidates and publishes or recovers under storeMu before final inventory and retention.](../assets/diagrams/maintenance-phases.svg)
+```mermaid
+sequenceDiagram
+  accTitle: Maintain phases and lock ownership
+  accDescr: Maintain is admitted once, captures a finite verified work set, and reserves verified files under storeMu. Compression or recovery comparison streams outside both operation locks. Commit revalidates identities before no-replace publication and conservative cleanup. Final inventory and retention run as a separate serialized transaction.
+
+  actor Caller
+  participant Life as lifeMu
+  participant Maint as Maintain
+  participant Store as storeMu
+  participant Active as activeMu / active file
+  participant FS as Archive filesystem
+
+  Caller->>Life: Admit one Maintain
+  Life-->>Maint: Admission granted; release lifeMu
+  Maint->>Store: Hold storeMu; validate health and current identity
+  Maint->>FS: Capture finite work set; reserve selected segment; open verified handles and exclusive stage
+  Note over Maint,FS: Release storeMu before streaming. Compression or raw/gzip comparison runs with neither operation lock held.
+  par During the stream
+    Caller->>Active: Write / Sync / Rotate
+    Active-->>Caller: May progress, serialized by activeMu
+  and
+    Caller->>Life: Close starts; stop admission
+    Life-->>Caller: Wait for admitted Maintain
+  and
+    Maint->>FS: Compress or compare bytes
+  end
+  Maint->>Store: Reacquire storeMu; revalidate health, identities, reservation
+  Maint->>FS: No-replace publish; remove only verified aliases / raw
+  Maint->>Store: Hold storeMu for final inventory, retention plan, deletions, assessment
+  Maint-->>Life: Release admission after owned handles and reservations drain
+```
 
 *Setup and namespace transitions are serialized. Long compression and recovery comparison run outside both operation locks; final retention is a separate serialized transaction.*
 
@@ -86,6 +128,31 @@ backlog; see [performance characterization](../performance.md). No
 continuous quota or latency guarantee follows from these synchronization
 contracts.
 
-![Illustrative timeline: while maintenance streams an archive without operation locks, Write, Sync, and Rotate can proceed; short setup, publication, inventory, and retention phases may contend; Close waits for admitted maintenance.](../assets/diagrams/concurrent-timeline.svg)
+```mermaid
+sequenceDiagram
+  accTitle: Active operations during maintenance
+  accDescr: During a long compression or recovery stream outside operation locks, Write, Sync, and Rotate may progress. Setup, commit, scans, and retention are serialized and may contend. Close rejects new admissions and waits for admitted Maintain to finish or stop safely.
 
-*This illustrates an available progress path, not fairness, lock-free operation, or a latency bound. Close waits for admitted maintenance to finish or stop safely.*
+  actor Caller
+  participant Maint as Admitted Maintain
+  participant Active as Active-operation path
+  participant Life as lifeMu
+  participant Store as Serialized store phases
+
+  Maint->>Store: Validate and reserve
+  Maint->>Maint: Stream outside operation locks
+  par During the stream
+    Caller->>Active: Write / Sync / Rotate
+    Active-->>Caller: May complete
+  and
+    Maint->>Maint: Compress or compare bytes
+  and
+    Caller->>Life: Close begins; admission closes
+    Life-->>Caller: Waits for admitted Maintain
+  end
+  Maint->>Store: Revalidate and commit
+  Maint->>Store: Final inventory and retention assessment
+  Note over Caller,Maint: Close waits for this admitted pass; no fairness or latency bound is promised.
+```
+
+*This illustrates a progress path during streaming, not lock-free execution, fairness, or a latency bound.*
