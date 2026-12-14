@@ -96,8 +96,34 @@ licenses and source terms. Zensical 0.1.6 is obtained from its pinned PyPI
 source distribution and Cargo vendor inputs in the repository's Nix
 packaging; its Python dependency set comes from the already locked
 `nixpkgs-go` input, with no flake input or Go toolchain pin change. Zensical is
-MIT-licensed. Future third-party material must retain
-its applicable notices. The project itself is MIT-licensed under the root
+MIT-licensed. Its pinned UI package uses an unpkg fallback for Mermaid if no
+global Mermaid object exists. Our Nix packaging narrowly patches that fallback
+to resolve the local versioned bundle against Zensical's site-root URL. The
+documentation gate stages the standalone Mermaid 12.4.1 bundle from the exact
+npm source archive and SHA-256 pin in
+[`nix/mermaid-runtime.nix`](https://github.com/DaniDeer/go-filesink/blob/main/nix/mermaid-runtime.nix)
+before lint and site generation. The selected browser bundle has no static or
+dynamic module imports; its optional Worker path is used by ELK layouts, which
+these flowchart and sequence diagrams do not request. The separate ESM
+distribution has chunks and is not used. On 2026-12-14, all six current
+diagrams were rendered from revision `aa08846cae8eefe4ef708190a14af2441d9ac136`
+in Chromium 156.0.8078.79 on Linux. The local preview server sent this policy:
+
+```text
+default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'
+```
+
+This blocked external script and connection requests. The browser loaded the
+versioned Mermaid bundle and Zensical assets from the local preview only; the
+six diagrams rendered without an external Mermaid request. Desktop rendering
+was checked at the default viewport in light and dark themes. A narrower layout
+was inspected at 175% browser zoom, reducing the CSS viewport to roughly 680
+pixels; this is a narrow-width check, not mobile-device emulation. Mermaid's
+MIT license and its published third-party notice are preserved
+in [`third-party/mermaid-LICENSE.txt`](third-party/mermaid-LICENSE.txt) and
+[`third-party/mermaid-THIRD_PARTY_NOTICES.txt`](third-party/mermaid-THIRD_PARTY_NOTICES.txt).
+Future third-party material must retain its applicable notices. The project
+itself is MIT-licensed under the root
 [`LICENSE`](https://github.com/DaniDeer/go-filesink/blob/main/LICENSE), added in PR #9 and merged at
 `70237cff28a47c53b39fc86feac7ca153538c5ec`. License selection is distinct
 from release-publication approval.

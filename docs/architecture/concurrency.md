@@ -11,6 +11,22 @@ promise lock-free operations, fairness, bounded latency, or bounded shutdown.
 | Active (`activeMu`) | Active handle, canonical path, accepted size. | Serializes `Write`, `Sync`, `Close` cleanup, and the complete rotation transaction. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
+```mermaid
+flowchart TD
+  accTitle: Synchronization ownership and lock order
+  accDescr: lifeMu owns lifecycle admission and drain accounting and is released before filesystem work. activeMu owns the active file. storeMu owns archive identities and namespace. The only nested operation-lock order is activeMu then storeMu; maintenance uses storeMu alone and never acquires activeMu while holding it.
+
+  Life["Lifecycle · lifeMu<br/>Admission · in-flight count<br/>Single-flight Maintain · Close result"]
+  Active["Active file · activeMu<br/>Handle · path · accepted size<br/>Write · Sync · Rotate · Close cleanup"]
+  Store["Archive store · storeMu<br/>Current identity · terminal health<br/>Root · marker · sequence · reservations"]
+  Stream["Long compression / recovery stream<br/>Neither operation lock held"]
+
+  Active -->|only nested order| Store
+  Store -. "maintenance phases" .-> Stream
+```
+
+*`lifeMu` is not held during filesystem work. Maintenance never takes `activeMu` while holding `storeMu`.*
+
 The zero-value `Sink` is closed and cannot be reopened. `Open` returns a new
 instance. Terminal active health is distinct from lifecycle closure. Ordinary
 non-rotating `Write` and `Sync` use an in-memory health check; they do not add
@@ -48,6 +64,36 @@ before revalidating and performing destructive namespace transitions.
 Recognized raw-plus-stage recovery without a published gzip need not release
 the store lock for a long comparison.
 
+```mermaid
+sequenceDiagram
+  accTitle: Separate compression and recovery maintenance paths
+  accDescr: Maintain captures a finite set for recovery and compression. Normal compression creates an exclusive stage and streams into it outside both operation locks before no-replace publication. Published-gzip recovery instead compares existing raw and gzip files outside both locks, then performs verified cleanup. Final retention uses a separate current inventory.
+
+  participant Maint as Admitted Maintain
+  participant Store as storeMu
+  participant FS as Archive filesystem
+
+  Maint->>Store: Validate current state and capture finite set
+  alt Normal compression
+    Maint->>Store: Verify and reserve raw. Open raw and create exclusive stage
+    Note over Maint,Store: Release storeMu. Stream outside both locks.
+    Maint->>FS: Compress. Close encoder, sync stage, close handles
+    Maint->>Store: Revalidate current health and identities
+    Store->>FS: No-replace hard-link publish gzip. Remove stage alias, then raw
+  else Published-gzip recovery
+    Maint->>Store: Verify and reserve existing raw and gzip. Open both
+    Note over Maint,Store: Release storeMu. Compare outside both locks.
+    Maint->>FS: Compare decoded gzip with raw, then close handles
+    Maint->>Store: Revalidate current health and identities
+    Store->>FS: Remove verified names after exact match
+  end
+  Note over Maint,FS: Raw plus stage recovery reconciles names and creates no stage or gzip.
+  Maint->>Store: Final inventory and retention use current completed archives
+  Maint-->>Maint: Release admission after handles and reservations drain
+```
+
+*Compression and published-gzip comparison use different streaming paths. Only normal compression creates a stage and publishes gzip. Raw-plus-stage recovery reconciles an already interrupted layout. Final retention is a separate transaction over the current completed archive inventory.*
+
 If rotation publishes terminal failure during streaming, maintenance stops
 before another destructive transition or retention, closes owned handles,
 releases the reservation, and preserves ambiguous evidence. Independent
@@ -77,3 +123,42 @@ archive and transformation inventories grow. Avoid an unnecessarily large
 backlog; see [performance characterization](../performance.md). No
 continuous quota or latency guarantee follows from these synchronization
 contracts.
+
+```mermaid
+sequenceDiagram
+  accTitle: Active operations during maintenance
+  accDescr: During a long compression or recovery stream outside operation locks, already-admitted Write, Sync, and Rotate operations may progress. Setup, commit, scans, and retention are serialized and may contend. Once Close begins, new operations are rejected and Close waits for admitted Maintain to finish or stop safely.
+
+  actor Caller
+  participant Close as Close method
+  participant Maint as Admitted Maintain
+  participant Active as Active-operation path
+  participant Life as lifeMu
+  participant Store as Serialized store phases
+
+  Maint->>Store: Validate and reserve
+  Maint->>Maint: Stream outside operation locks
+  Caller->>Life: Admit Write, Sync, or Rotate while admission is open
+  Life-->>Active: Grant admission and release lifeMu
+  par Already-admitted work and Close
+    Caller->>Active: Write, Sync, or Rotate
+    Active-->>Caller: May complete
+  and
+    Maint->>Maint: Compress or compare bytes
+  and
+    Caller->>Close: Close() once
+    Close->>Life: Stop admission, wake queued Maintain callers
+    Note over Close,Life: Close waits for admitted operations to drain with lifeMu released.
+  end
+  Note over Life,Caller: Requests arriving after Close begins are rejected with fs.ErrClosed.
+  Maint->>Store: Revalidate and commit
+  Maint->>Store: Final inventory and retention assessment
+  Maint-->>Life: Release admission after handles and reservations drain
+  Life-->>Close: Admitted-operation drain completes
+  Close->>Active: Close owned active handle exactly once
+  Active-->>Close: Cleanup result
+  Close->>Life: Publish closed state and cached cleanup result
+  Close-->>Caller: Return cached cleanup result
+```
+
+*This illustrates a progress path during streaming, not lock-free execution, fairness, or a latency bound.*

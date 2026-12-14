@@ -21,6 +21,15 @@ let
     };
 
     build-system = [ python3Packages.hatchling ];
+
+    postInstall = ''
+      bundle="$(find "$out" -path '*/zensical_ui/templates/assets/javascripts/bundle.*.min.js' -print -quit)"
+      test -n "$bundle"
+      substituteInPlace "$bundle" \
+        --replace-fail \
+        'lt("https://unpkg.com/mermaid@12/dist/mermaid.min.js")' \
+        'lt(new URL("assets/javascripts/mermaid-12.4.1.min.js",__md_scope))'
+    '';
   });
 in
 python3Packages.buildPythonApplication (finalAttrs: {

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+MERMAID_VERSION="12.4.1"
+ASSET_DIR="$ROOT/docs/assets/javascripts"
+ASSET="$ASSET_DIR/mermaid-$MERMAID_VERSION.min.js"
+LOCK_DIR="$ASSET_DIR/.mermaid-runtime.lock"
+
+if (($# == 0)); then
+    echo "Usage: $0 command [arguments...]" >&2
+    exit 2
+fi
+
+mkdir -p "$ASSET_DIR"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    echo "Another Mermaid runtime staging command owns $LOCK_DIR." >&2
+    echo "If it was terminated abruptly, verify no owner is running before removing the stale lock." >&2
+    exit 1
+fi
+printf '%s\n' "$$" >"$LOCK_DIR/pid"
+
+asset_owned=0
+cleanup() {
+    if ((asset_owned)); then
+        rm -f -- "$ASSET"
+    fi
+    rm -f -- "$LOCK_DIR/pid"
+    rmdir "$LOCK_DIR"
+    rmdir "$ASSET_DIR" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ -e "$ASSET" || -L "$ASSET" ]]; then
+    echo "Refusing to overwrite existing documentation asset: $ASSET" >&2
+    exit 1
+fi
+
+runtime="$(nix build --no-update-lock-file --no-link --print-out-paths \
+    "path:$ROOT#mermaid-runtime")"
+
+asset_owned=1
+install -m 0644 "$runtime/share/mermaid/mermaid-$MERMAID_VERSION.min.js" "$ASSET"
+
+"$@"
