@@ -27,13 +27,11 @@ type retentionPlan struct {
 // Maintain synchronously recovers interrupted compression, compresses the
 // finite work set captured at pass start, and applies retention to a separately
 // validated final inventory. It stops at the first I/O or ownership error and
-// preserves completed progress. The caller schedules maintenance and handles
-// its errors.
+// preserves completed progress. In managed mode scheduled calls use this same
+// admission and execution path.
 func (s *Sink) Maintain() error {
-	if err := s.admit("maintain", true); err != nil {
-		return err
-	}
-	return s.maintainAdmitted()
+	err, _ := s.runMaintenance()
+	return err
 }
 
 func (s *Sink) maintainAdmitted() error {
@@ -47,7 +45,9 @@ func (s *Sink) maintainAdmittedWithOps(now time.Time, ops compressionOps) error 
 		ops.remove = os.Remove
 	}
 	if err := s.maintainArchives(now, ops); err != nil {
-		return pathError("maintain", s.path, err)
+		wrapped := pathError("maintain", s.path, err)
+		s.recordMaintenanceFailure(wrapped)
+		return wrapped
 	}
 	return nil
 }

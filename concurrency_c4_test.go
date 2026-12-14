@@ -537,47 +537,69 @@ func (f *mutateStageAfterClose) Close() error {
 }
 
 func TestCloseDrainsStreamingMaintenanceAndRejectsQueuedMaintain(t *testing.T) {
-	sink, _, root := retentionFixture(t, RetentionPolicy{})
-	sink.gzip = true
-	payload := bytes.Repeat([]byte("close-drain-"), 512)
-	segment := retentionSegment(t, root, 1, time.Now(), map[string]string{rawArchive: string(payload)})
-	ops := filesystemCompression()
-	newWriter := ops.newWriter
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	openStream := func() { once.Do(func() { close(release) }) }
-	t.Cleanup(openStream)
-	ops.newWriter = func(dest io.Writer) io.WriteCloser {
-		return &blockedCompressionWriter{WriteCloser: newWriter(dest), entered: entered, release: release}
-	}
-	maintainDone := startAdmittedMaintain(t, sink, ops)
-	awaitSignal(t, entered)
+	for _, kind := range []string{"compression", "recovery"} {
+		t.Run(kind, func(t *testing.T) {
+			sink, _, root := retentionFixture(t, RetentionPolicy{})
+			sink.gzip = true
+			payload := bytes.Repeat([]byte("close-drain-"), 512)
+			files := map[string]string{rawArchive: string(payload)}
+			if kind == "recovery" {
+				files[gzipArchive] = string(gzipBytes(t, payload))
+			}
+			segment := retentionSegment(t, root, 1, time.Now(), files)
+			ops := filesystemCompression()
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			openStream := func() { once.Do(func() { close(release) }) }
+			t.Cleanup(openStream)
+			if kind == "compression" {
+				newWriter := ops.newWriter
+				ops.newWriter = func(dest io.Writer) io.WriteCloser {
+					return &blockedCompressionWriter{WriteCloser: newWriter(dest), entered: entered, release: release}
+				}
+			} else {
+				open := ops.open
+				ops.open = func(path string, expected fs.FileInfo) (io.ReadCloser, error) {
+					reader, err := open(path, expected)
+					if err != nil {
+						return nil, err
+					}
+					if filepath.Base(path) == rawArchive {
+						return &blockedReadCloser{ReadCloser: reader, entered: entered, release: release}, nil
+					}
+					return reader, nil
+				}
+			}
+			maintainDone := startAdmittedMaintain(t, sink, ops)
+			awaitSignal(t, entered)
 
-	waits := observeLifecycleWaits(sink)
-	queued := make(chan error, 1)
-	go func() { queued <- sink.Maintain() }()
-	awaitSignal(t, waits)
-	closeDone := make(chan error, 1)
-	go func() { closeDone <- sink.Close() }()
-	waitLifecycle(t, sink, func(s *Sink) bool { return s.lifecycle == lifecycleClosing })
-	if err := awaitValue(t, queued); !errors.Is(err, fs.ErrClosed) {
-		t.Fatalf("queued Maintain after Close = %v, want fs.ErrClosed", err)
-	}
-	select {
-	case err := <-closeDone:
-		t.Fatalf("Close returned before admitted streaming maintenance drained: %v", err)
-	default:
-	}
+			waits := observeLifecycleWaits(sink)
+			queued := make(chan error, 1)
+			go func() { queued <- sink.Maintain() }()
+			awaitSignal(t, waits)
+			closeDone := make(chan error, 1)
+			go func() { closeDone <- sink.Close() }()
+			waitLifecycle(t, sink, func(s *Sink) bool { return s.lifecycle == lifecycleClosing })
+			if err := awaitValue(t, queued); !errors.Is(err, fs.ErrClosed) {
+				t.Fatalf("queued Maintain after Close = %v, want fs.ErrClosed", err)
+			}
+			select {
+			case err := <-closeDone:
+				t.Fatalf("Close returned before admitted %s maintenance drained: %v", kind, err)
+			default:
+			}
 
-	openStream()
-	if err := awaitValue(t, maintainDone); err != nil {
-		t.Fatalf("admitted Maintain = %v", err)
+			openStream()
+			if err := awaitValue(t, maintainDone); err != nil {
+				t.Fatalf("admitted Maintain = %v", err)
+			}
+			if err := awaitValue(t, closeDone); err != nil {
+				t.Fatalf("Close after maintenance drain = %v", err)
+			}
+			if err := sink.Close(); err != nil {
+				t.Fatalf("repeated Close changed cached cleanup result: %v", err)
+			}
+			assertDecoded(t, segment, payload)
+		})
 	}
-	if err := awaitValue(t, closeDone); err != nil {
-		t.Fatalf("Close after maintenance drain = %v", err)
-	}
-	if err := sink.Close(); err != nil {
-		t.Fatalf("repeated Close changed cached cleanup result: %v", err)
-	}
-	assertDecoded(t, segment, payload)
 }

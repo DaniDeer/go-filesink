@@ -1,13 +1,14 @@
 # Concurrency and ownership
 
-This page describes the implemented C1–C4 synchronization model. It does not
+This page describes the implemented C1–C4 synchronization model and optional
+managed maintenance. It does not
 promise lock-free operations, fairness, bounded latency, or bounded shutdown.
 
 ## Synchronization domains
 
 | Domain | Owns | Rules |
 | --- | --- | --- |
-| Lifecycle (`lifeMu`) | Open/closing/closed state, admission, admitted-operation count, single-flight `Maintain`, cached `Close` result. | Released before filesystem work or operation-lock acquisition. `Close` closes admission, wakes queued maintenance callers, drains admitted work, and publishes one cleanup result. |
+| Lifecycle (`lifeMu`) | Open/closing/closed state, admission, admitted-operation count, single-flight `Maintain`, maintenance diagnostics, cached `Close` result. | Released before filesystem work, timer waits, or worker joins. `Close` closes admission, wakes queued maintenance callers, stops/joins a managed worker, drains admitted work, and publishes one cleanup result. |
 | Active (`activeMu`) | Active handle, canonical path, accepted size. | Serializes `Write`, `Sync`, `Close` cleanup, and the complete rotation transaction. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
@@ -31,6 +32,14 @@ The zero-value `Sink` is closed and cannot be reopened. `Open` returns a new
 instance. Terminal active health is distinct from lifecycle closure. Ordinary
 non-rotating `Write` and `Sync` use an in-memory health check; they do not add
 path identity syscalls to these fast paths.
+
+`Open` creates no scheduling resources. `OpenManaged` starts one
+instance-local timer worker only after acquisition and lifecycle initialization
+succeed. Scheduled and explicit calls share lifecycle admission and the same
+single-flight maintenance path. A scheduled pass begins after one interval;
+the next delay begins after it completes. No ticks accumulate during a pass.
+The worker retries nonterminal errors at the next interval and stops after an
+admitted result matching `ErrFailed`.
 
 ## Rotation
 
@@ -109,10 +118,19 @@ before compression. Age-expired entries are considered first; count and
 logical-byte limits retain the newest fitting sequence suffix. An ineligible
 older required archive blocks bypass deletion of newer history.
 
-`Close` waits for admitted operations, including maintenance streams, to
-finish or safely stop. It closes the active handle once and returns the same
-cached cleanup result on repeated calls. It does not cancel maintenance, sync,
-or schedule more work.
+`Close` changes lifecycle state and broadcasts under `lifeMu`, then releases
+it before signaling and joining the worker. A worker waiting for the
+single-flight slot wakes and is rejected; a worker whose pass is already
+admitted completes through the normal maintenance path. `Close` then drains
+admitted operations, closes the active handle once, and publishes the cached
+cleanup result. It does not cancel filesystem work, sync, or schedule another
+pass. The worker has no callback or path that can recursively call Close.
+
+`MaintenanceDiagnostics` retains a saturating count plus the first and latest
+error from admitted failed executions. The snapshot is copied under `lifeMu`
+and remains readable after Close. Rejected calls do not count, and successful
+passes do not clear historical failures. Only two error references are
+retained; arbitrary error implementations can still retain unbounded data.
 
 ## Remaining contention
 

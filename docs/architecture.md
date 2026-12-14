@@ -23,11 +23,19 @@ type RetentionPolicy struct {
 }
 
 func Open(Config) (*Sink, error)
+func OpenManaged(Config, time.Duration) (*Sink, error)
 func (*Sink) Write([]byte) (int, error)
 func (*Sink) Sync() error
 func (*Sink) Rotate() error
 func (*Sink) Maintain() error
+func (*Sink) MaintenanceDiagnostics() MaintenanceDiagnostics
 func (*Sink) Close() error
+
+type MaintenanceDiagnostics struct {
+    Count uint64
+    First error
+    Last  error
+}
 ```
 
 The package also exports `ErrFailed` for terminal active-file failure and
@@ -52,13 +60,14 @@ the current lock ownership, reservation phases, and remaining contention. The
 ```mermaid
 flowchart TD
   accTitle: Caller and sink responsibilities
-  accDescr: The caller owns maintenance scheduling and error reporting. The sink owns active-file operations and its sibling archive store. It has no internal worker, timer, or queue.
+  accDescr: Open leaves maintenance scheduling with the caller. OpenManaged opts one worker into the same Sink lifecycle. Both use the same archive maintenance implementation; the library has no global scheduler, rotation queue, or callback.
 
   Caller["Application / caller<br/>Chooses timing<br/>Owns error reporting"]
   API["go-filesink Sink API<br/>Open · Write · Sync · Rotate · Maintain · Close<br/>Synchronous calls"]
   Active["Active-file ownership<br/>One handle · append · sync · rotate"]
   Store["Archive-store ownership<br/>Verified namespace · reservations · inventory"]
-  Scheduler["Caller-owned schedule"]
+  Scheduler["Caller schedule<br/>Open only"]
+  Managed["One instance-local timer<br/>OpenManaged only"]
   Maintain["Explicit Maintain call"]
   Transform["Finite verified transformation work set<br/>Recovery · compression"]
   Retention["Separate final retention transaction<br/>Current completed archive inventory<br/>Includes later rotations"]
@@ -67,20 +76,22 @@ flowchart TD
   API --> Active
   API --> Store
   Scheduler -->|calls| Maintain
+  Managed -->|admits same operation| Maintain
   Maintain --> Transform
   Transform --> Store
   Maintain --> Retention
   Retention --> Store
 ```
 
-*The finite transformation set covers recovery and compression. After it completes, retention uses a separately validated current inventory, including completed archives created since the set was captured. The caller schedules `Maintain` and handles its errors; the sink creates no worker, timer, or queue.*
+*The finite transformation set covers recovery and compression. After it completes, retention uses a separately validated current inventory, including completed archives created since the set was captured. `Open` is caller-scheduled; `OpenManaged` opts into one instance-local fixed-delay worker. There is no rotation trigger, global scheduler, or implicit initial or final pass.*
 
 ```mermaid
 flowchart TD
   accTitle: Sink lifecycle and error states
   accDescr: Open acquires a new Sink. Admitted operations run until Close stops admission and drains them. ErrRetentionUnsatisfied is nonterminal; ErrFailed is terminal for that instance and requires explicit reopening after Close.
 
-  Open["Open(Config)<br/>Acquire a new Sink"] --> Ready["Open lifecycle<br/>Operations may be admitted"]
+  Open["Open(Config)<br/>Acquire manual Sink"] --> Ready["Open lifecycle<br/>Operations may be admitted"]
+  OpenManaged["OpenManaged(Config, interval)<br/>Acquire Sink, then start timer"] --> Ready
   Ready --> Operation["Write · Sync · Rotate · Maintain"]
   Operation -->|success| Ready
   Operation -->|ErrRetentionUnsatisfied| Ready

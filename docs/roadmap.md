@@ -14,9 +14,22 @@ See the [release record](release.md) for post-publication verification.
 The design is at owner review. Integration decisions remain outstanding. The
 pinned go-logx `QUALITY.md` is authoritative for LF01–LF10; the draft maps
 those requirements without duplicating them in
-[`integration/go-logx.md`](integration/go-logx.md). The standalone API has no
-identified gap that blocks integration. The consumer must own maintenance
-scheduling, buffering, error observation, and shutdown policy.
+[`integration/go-logx.md`](integration/go-logx.md). Managed maintenance is
+now available in go-filesink; the consumer still must choose its cadence,
+buffering, error observation, and shutdown policy.
+
+## GFS-E05.2: managed maintenance
+
+Implementation and local functional qualification are complete on
+`gfse05-managed-maintenance`. The approved design adds `OpenManaged` and
+bounded `MaintenanceDiagnostics` while retaining manual `Open`, one `Sink`
+owner, periodic-only fixed-delay scheduling, and the existing Alternative C
+operation locks. Local coverage is 90.4%; local vulnerability-feed access
+timed out through the proxy, while all six hosted canonical gates and all
+required native/minimum-Go checks passed on PR #31 head
+`fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`. CodeRabbit review and owner
+acceptance remain open. See the [qualification record](qualification.md) for
+exact evidence.
 
 ## GFS-11: integration implementation
 

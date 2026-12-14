@@ -1,7 +1,13 @@
 # Operations, errors, and shutdown
 
-The caller owns operation scheduling and error reporting. The sink has no
-background worker, timer, internal buffer, callback, or implicit maintenance.
+`Open` leaves maintenance scheduling and error reporting to the caller. The
+opt-in `OpenManaged` constructor owns one fixed-delay maintenance worker for
+that sink. Neither mode uses a global scheduler, internal buffer, callback,
+rotation trigger, or implicit initial or final maintenance pass.
+
+The zero value of `MaintenanceDiagnostics` reports no observed maintenance
+failure. `OpenManaged` rejects an interval less than or equal to zero before
+acquiring the active file.
 
 | Method | Contract |
 | --- | --- |
@@ -9,7 +15,9 @@ background worker, timer, internal buffer, callback, or implicit maintenance.
 | `Sync()` | Requests synchronization of the active file and returns that result. It does not sync directory metadata. |
 | `Rotate()` | Syncs and publishes a nonempty active segment using no-replace publication, then acquires a replacement. Empty rotation is a no-op. It does not run maintenance. |
 | `Maintain()` | Synchronously recovers recognized interrupted gzip states, compresses eligible members of the finite initial work set, validates final inventory, applies retention, and returns the final policy result. It is single-flight per sink. |
-| `Close()` | Stops admission, waits for admitted operations, closes the active handle once, and returns the same cached cleanup result on repeated calls. It does not sync or maintain. |
+| `OpenManaged(config, interval)` | Acquires the same `*Sink` as `Open`, then schedules a synchronous `Maintain` after each fixed delay. The interval must be positive. The first pass starts after one interval; each later delay starts after the preceding scheduled pass completes. |
+| `MaintenanceDiagnostics()` | Returns a race-safe value snapshot of admitted failed maintenance executions. The saturating count, first error, and latest error persist across successful passes and `Close`. |
+| `Close()` | Stops admission, stops and joins a managed worker, drains admitted operations, closes the active handle once, and returns the same cached cleanup result on repeated calls. It does not sync or maintain. |
 
 ## Rotation and maintenance
 
@@ -18,10 +26,14 @@ individual `Write` boundary and rotates before a nonempty write that would
 cross the threshold. A request larger than the threshold can occupy an empty
 segment.
 
-Call `Maintain` after explicit rotation or from an application-owned
-scheduler. Choose cadence using archive growth, temporary disk capacity, and
-the acceptable contention of inventory and retention transactions. A
-maintenance pass captures a finite verified transformation set; later
+With `Open`, call `Maintain` after explicit rotation or from an
+application-owned scheduler. Stop and join every such caller-owned scheduler
+before calling `Close`; Close cannot stop a scheduler the caller created.
+With `OpenManaged`, choose a positive interval
+using archive growth, temporary disk capacity, and the acceptable contention
+of inventory and retention transactions. Scheduled passes retry
+nonterminal failures at the next interval and stop after terminal `ErrFailed`.
+A maintenance pass captures a finite verified transformation set; later
 archives are not added to that set. They are still counted by the final
 retention inventory. With gzip enabled, those raw archives are not eligible
 for deletion until compressed.
@@ -49,16 +61,20 @@ is nonterminal. Replaying a whole write after an error can duplicate an
 accepted prefix; account for the returned count.
 
 `slog.Logger` convenience methods discard handler errors. Report write,
-flush, maintenance, sync, and close errors through an application-owned path
-that does not recursively log through the same failing sink.
+flush, sync, and close errors through an application-owned path that does not
+recursively log through the same failing sink. In managed mode, inspect
+`MaintenanceDiagnostics` for admitted maintenance failures.
 
 ## Shutdown
 
-Stop producers and scheduled maintenance first, then wait for their outstanding
-work. Flush any caller-owned buffer. Call `Sync` if the application's delivery
-policy requires it. Always call `Close` and retain its cleanup result, even if
-an earlier operation failed. A shutdown maintenance pass is also explicit and
-must occur before `Close` if the caller's policy requires it.
+Stop producers first. In manual mode, stop and join the caller-owned
+maintenance scheduler before `Close`. In managed mode, `Close` stops and joins
+the sink's timer worker before draining admitted operations; it does not
+cancel an active filesystem operation.
+Flush any caller-owned buffer. Call `Sync` if the application's delivery
+policy requires it. Always call `Close` and retain its cached cleanup result,
+even if an earlier operation failed. A shutdown maintenance pass is never
+implicit and must occur before `Close` if the caller's policy requires it.
 
 `Write` acceptance means the file API accepted those bytes. `Sync` requests
 file synchronization. `Close` releases resources. Process-interruption

@@ -22,7 +22,7 @@ type Config struct {
 	// automatic rotation. A write larger than the threshold can occupy an
 	// entire segment.
 	MaxBytes int64
-	// Retention supplies archive limits for explicit Maintain calls.
+	// Retention supplies archive limits for explicit or scheduled Maintain calls.
 	Retention RetentionPolicy
 	// Gzip enables compression of raw archives during Maintain. When false,
 	// Maintain still reconciles interrupted compression.
