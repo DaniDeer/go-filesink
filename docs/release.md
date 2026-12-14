@@ -1,18 +1,20 @@
-# v0.1.0 release record
+# Release records
 
 go-filesink v0.1.0 is published as a standalone Go module. Its publication
 does not depend on the separate go-logx integration design or GFS-11. The
 [published GitHub Release](https://github.com/DaniDeer/go-filesink/releases/tag/v0.1.0)
 and its release notes are unchanged.
 
-## Release identity and qualification
+## v0.1.0 release record
+
+### Release identity and qualification
 
 - Tag: `v0.1.0`
 - Commit: `2952a873c7ac999bd4e395ba689e0928c551303b`
 - Tree: `5794587d9096b43695637c0796fc34811b6cf0e7`
 - [Final qualification workflow 49272076851](https://github.com/DaniDeer/go-filesink/actions/runs/49272076851): all five quality checks and GitHub Pages deployment passed.
 
-## Post-publication verification
+### Post-publication verification
 
 - **Independent consumer:** passed from a disposable module with workspace
   mode disabled. It acquired v0.1.0, compiled and ran the documented smoke
@@ -26,106 +28,102 @@ and its release notes are unchanged.
   It identifies the module and `filesink` package, lists the public API,
   displays v0.1.0, and reports the MIT license.
 
-## Historical preparation
+### Historical preparation
 
 The original pre-publication checklist and release-time preparation are
 preserved in the [v0.1.0 source](https://github.com/DaniDeer/go-filesink/blob/v0.1.0/docs/release.md)
 and Git history. They are historical evidence, not outstanding publication
 steps. This page records the completed release and post-publication checks.
 
-## v0.2.0 candidate preparation
+## v0.2.0 release record
 
-The v0.2.0 candidate is based on merged main at commit
-`39821522f358bb6b7cb389ff110070f13ba525f4`, tree
-`9c29475bf0b2809befbfd97d15b06559af25d2f3`. It includes the accepted GFS-E05.2
-implementation from PR #31. Merged-main workflow
-[49316927289](https://github.com/DaniDeer/go-filesink/actions/runs/49316927289)
-passed the canonical quality gate, Go 1.26.2 compatibility, all three native
-platform jobs, and GitHub Pages deployment.
+The owner published the standalone v0.2.0 release on 2026-12-14. The
+[published GitHub Release](https://github.com/DaniDeer/go-filesink/releases/tag/v0.2.0)
+is neither a draft nor a prerelease.
 
-This documentation PR prepares the candidate only. At this point, v0.1.0 is
-the preceding published release; the owner must separately approve v0.2.0
-publication. The release
-candidate introduces no further production API, dependency, toolchain, or CI
-changes. The approved GFS-E06 disposition is to retain the current idiomatic
-Go error architecture; it adds no error API. Future operation classification,
-statistics, and observer designs remain deferred until a consumer need is
-established. The unresolved GFS-E04 consumer decisions do not block this
-standalone release.
+- Tag and main commit: `f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`.
+- Tree: `f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`.
+- Main qualification workflow [49338649512](https://github.com/DaniDeer/go-filesink/actions/runs/49338649512): canonical quality, Go 1.26.2 compatibility, Linux ARM64, Windows AMD64, and macOS ARM64 all passed; GitHub Pages deployment passed.
+- The tag's module is `github.com/DaniDeer/go-filesink`, requires Go 1.26.2, is MIT-licensed, and declares no production module requirements.
+- The [v0.2.0 release notes](https://github.com/DaniDeer/go-filesink/releases/tag/v0.2.0) describe managed maintenance, bounded maintenance diagnostics, shutdown semantics, and operational limits.
 
-### Release notes draft
+### Owner-executed consumer acceptance
 
-> Draft only. Do not publish these notes until the owner approves release
-> publication and the v0.2.0 tag exists.
+The owner ran this acceptance in the go-logx GitHub Codespace, outside this
+repository: Linux AMD64, Go 1.26.12, Nix 2.36.0, disposable consumer module,
+fresh isolated module cache, `GOWORK=off`, `GOTOOLCHAIN=local`,
+`GOPROXY=https://proxy.golang.org`, `GONOPROXY=none`,
+`GOSUMDB=sum.golang.org`, `GONOSUMDB=none`, and no local replacement.
 
-#### go-filesink v0.2.0
+- Exact selected version `v0.2.0`; `go mod verify` reported all modules verified.
+- Manual `Open`/`Write`/`Sync`/`Close` succeeded and produced the exact
+  25-byte expected file.
+- Managed `OpenManaged`/`Write`/`Close` succeeded and produced the exact
+  26-byte expected file. `MaintenanceDiagnostics()` after `Close` returned
+  `Count=0`, `First=nil`, and `Last=nil`.
+- The consumer smoke test passed, and the go-logx working tree remained clean.
 
-This release adds optional managed maintenance while preserving manual sink
-ownership and explicit maintenance. It requires Go 1.26.2 or newer and keeps
-production dependencies in the Go standard library.
+This confirms the published API and distribution can be consumed. It does not
+repeat GFS-E05 qualification or test scheduled-maintenance timing. These are
+owner-executed Codespaces results; the earlier Codex container proxy timeout
+is not presented as a successful run.
 
-- Add `OpenManaged(config, interval)` returning the existing `*Sink`. The
-  interval must be positive. One instance-local worker performs synchronous,
-  fixed-delay maintenance; the next delay begins after the previous pass
-  completes.
-- Add `MaintenanceDiagnostics()`, a race-safe snapshot of admitted maintenance
-  failures with a saturating count and the first and latest errors. History
-  remains available after successful maintenance and `Close`.
-- The managed worker stops scheduling further passes after one of its own
-  scheduled maintenance executions returns an error matching `ErrFailed`. An
-  `ErrFailed` returned by an explicit `Maintain` call does not directly stop
-  the worker. Nonterminal scheduled failures are retried after the next fixed
-  delay.
-- Keep `Open` manual and worker-free. Explicit `Maintain` remains available in
-  both modes. `Close` stops and joins the managed worker, drains admitted work,
-  closes the active handle once, and returns its cached cleanup result. It does
-  not run maintenance or implicitly sync.
-- Preserve the existing error inspection contract: `ErrFailed`,
-  `ErrRetentionUnsatisfied`, standard-library errors, native causes, and
-  `errors.Join` remain inspectable through `errors.Is` and `errors.As`.
+### Independent module and checksum verification
 
-Maintenance is caller-scheduled with `Open`; `OpenManaged` opts into one
-instance-local schedule. There is no initial, final, or rotation-triggered
-pass. Retention limits are logical limits evaluated at a final assessment
-point, not a physical disk quota. Filesystem scans and retention can contend
-with writers; no fairness, bounded latency, or bounded shutdown time is
-promised. The trusted-directory, single-owner, hard-link, and target-filesystem
-requirements still apply. `Sync` and process-interruption recovery do not
-promise power-loss durability.
+A separate fresh consumer module and module cache acquired the exact tag with
+the same explicit proxy, workspace, and checksum settings. The public module
+proxy returned HTTP 200 for version metadata, `go.mod`, and the ZIP. The
+checksum database lookup and Merkle tile both returned HTTP 200. Its proxy
+forwarding support endpoint returned HTTP 404; the Go toolchain then contacted
+`sum.golang.org` successfully. Direct checksum-database access is expected and
+is distinct from a direct VCS module-download fallback, which remained
+unconfigured.
 
-Install after publication with:
+| Value | Owner-verified result |
+| --- | --- |
+| Module | `github.com/DaniDeer/go-filesink@v0.2.0` |
+| Module `Sum` | `h1:fjPWtkbcLCmlCu7LzJ7GFhg+5wEaKP0y4uXcC+zKL4g=` |
+| `GoModSum` | `h1:EITvK1BrtVGx/wkNiTiR02Dd4Ga7JKMlvtKFbXx+hlE=` |
+| ZIP size | 160111 bytes |
+| ZIP SHA-256 | `40a962339ea6a12eb870798ce633c8788a89d88036578879ad1a130aa3a82235` |
 
-```sh
-go get github.com/DaniDeer/go-filesink@v0.2.0
-```
+The module definition is `module github.com/DaniDeer/go-filesink` with
+`go 1.26.2` and no production module requirements. Preserve checksum and TLS
+verification for all later downloads.
 
-### Publication checklist
+### Go Reference
 
-Before a separate owner release approval, merge the release-preparation PR and
-verify the resulting main commit and its hosted canonical, Go 1.26.2, native,
-security, documentation, and Pages results. Confirm a clean tree, the
-`github.com/DaniDeer/go-filesink` module identity, Go 1.26.2 minimum, MIT
-license, standard-library-only production dependencies, runnable examples,
-and the qualification record. Prepare a GitHub Release with the approved
-notes. Do not create a tag or publish until that explicit approval is given.
+The owner verified HTTP 200 for the
+[v0.2.0 Go Reference page](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
+The returned HTML contained entries for `OpenManaged`, the
+`MaintenanceDiagnostics` type, and `Sink.MaintenanceDiagnostics`, plus a
+version-specific license link. The tagged source confirms MIT; the supplied
+HTML evidence did not independently establish the rendered license name.
 
-### Post-publication verification procedure
+The v0.1.0 release, tag, and historical qualification remain unchanged; see
+[its release record](https://github.com/DaniDeer/go-filesink/releases/tag/v0.1.0)
+and the [historical v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0).
 
-After the owner publishes v0.2.0:
+## Reusable post-publication verification
 
-Run steps 1–2 in one dedicated subshell, keeping its cleanup trap active
-through the consumer build and execution. Exit that subshell after `go run .`
-so it cleans its own temporary directory and module cache. Run step 3 in a
-separate subshell and exit it after the checksum check; its cleanup is limited
-to that procedure's temporary directory and module cache.
+Use this procedure only after a release tag is published. Set `version` to the
+exact published tag; the examples use `v0.2.0`. For a later release, update
+that value and the version-specific Go Reference URL. Do not run these checks
+before publication.
 
-1. In a disposable, physically resolved working directory outside this
-   repository, initialize a consumer module and explicitly prevent inherited
-   workspace, proxy, and checksum settings from changing the verification:
+Run the consumer setup and smoke steps in one dedicated Bash subshell. Keep it
+open through `go run .`, then exit so its trap removes only that procedure's
+directory and module cache. Run the independent checksum step in a separate
+subshell and exit it after completion.
+
+1. In the consumer subshell, initialize a new module outside the repository,
+   acquire the published version, and verify exact selection. Keep the subshell
+   open for step 2 so cleanup runs after the smoke program finishes.
 
    ```sh
    set -eu
-   work="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-v020-smoke.XXXXXX")"
+   version=v0.2.0
+   work="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-module-smoke.XXXXXX")"
    work="$(cd -P "$work" && pwd -P)"
    module_cache="$work/.module-cache"
    export GOMODCACHE="$module_cache"
@@ -137,30 +135,29 @@ to that procedure's temporary directory and module cache.
      cleanup_status=0
      GOWORK=off GOTOOLCHAIN=local go clean -modcache || cleanup_status=$?
      rm -rf "$work" || cleanup_status=$?
-     if test "$cleanup_status" -ne 0; then
-       exit "$cleanup_status"
-     fi
+     if test "$cleanup_status" -ne 0; then exit "$cleanup_status"; fi
      exit "$result"
    }
    trap cleanup EXIT
    cd -P "$work"
-   go mod init example.com/go-filesink-v020-smoke
+   go mod init example.com/go-filesink-smoke
    export GOPROXY=https://proxy.golang.org
    export GONOPROXY=none
    export GOSUMDB=sum.golang.org
    export GONOSUMDB=none
    go env GOWORK GOPROXY GONOPROXY GOSUMDB GONOSUMDB GOTOOLCHAIN
-   go get github.com/DaniDeer/go-filesink@v0.2.0
-   test "$(go list -m -f '{{.Version}}' github.com/DaniDeer/go-filesink)" = v0.2.0
+   go get "github.com/DaniDeer/go-filesink@$version"
+   test "$(go list -m -f '{{.Version}}' github.com/DaniDeer/go-filesink)" = "$version"
    ! grep -Eq '^[[:space:]]*replace[[:space:]]' go.mod
+   test ! -f go.work
    ```
 
-2. Save this consumer smoke program as `main.go` in that module and run
-   `go run .`. It checks manual and managed acquisition, exact accepted write
-   counts, explicit `Sync`, `Close`, post-close managed diagnostics, and exact
-   file bytes. On every write or sync failure it joins the operation and
-   cleanup errors. The managed interval is explicit and positive; the test
-   does not wait for a scheduled pass.
+2. Save the consumer smoke program shown below as `main.go` in that module
+   and run `go run .` before exiting the subshell. It checks manual and managed
+   acquisition, accepted byte counts, explicit `Sync`, `Close`, diagnostics
+   after `Close`, and exact contents. It does not wait for scheduled
+   maintenance. On write or sync failure it joins the operation and cleanup
+   errors.
 
    ```go
    package main
@@ -248,15 +245,16 @@ to that procedure's temporary directory and module cache.
    }
    ```
 
-3. Perform independent checksum verification in a second disposable directory
-   with a new module (and therefore no pre-existing go-filesink `go.sum`
-   entries) and a fresh module cache. Apply the same explicit environment
-   settings so inherited `GONOPROXY`, `GONOSUMDB`, or `GOPRIVATE` cannot bypass
-   the proxy or checksum database:
+3. In a separate subshell, verify proxy and checksum database access using a
+   new module without prior `go.sum` entries and a new module cache. The
+   `GOPROXY` contains no `,direct` fallback. Direct HTTPS requests to
+   `sum.golang.org` are expected checksum-database traffic, not VCS fallback.
 
    ```sh
+   (
    set -eu
-   verify="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-v020-checksum.XXXXXX")"
+   version=v0.2.0
+   verify="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-module-checksum.XXXXXX")"
    verify="$(cd -P "$verify" && pwd -P)"
    export GOMODCACHE="$verify/.module-cache"
    export GOWORK=off
@@ -267,58 +265,52 @@ to that procedure's temporary directory and module cache.
      cleanup_status=0
      GOWORK=off GOTOOLCHAIN=local go clean -modcache || cleanup_status=$?
      rm -rf "$verify" || cleanup_status=$?
-     if test "$cleanup_status" -ne 0; then
-       exit "$cleanup_status"
-     fi
+     if test "$cleanup_status" -ne 0; then exit "$cleanup_status"; fi
      exit "$result"
    }
    trap cleanup EXIT
    cd -P "$verify"
-   go mod init example.com/go-filesink-v020-checksum
+   go mod init example.com/go-filesink-checksum
    export GOPROXY=https://proxy.golang.org
    export GONOPROXY=none
    export GOSUMDB=sum.golang.org
    export GONOSUMDB=none
    test ! -f go.sum
    go env GOWORK GOPROXY GONOPROXY GOSUMDB GONOSUMDB GOTOOLCHAIN
-   go mod download -x -json github.com/DaniDeer/go-filesink@v0.2.0 \
+   go mod download -x -json "github.com/DaniDeer/go-filesink@$version" \
      > download.json 2> download.trace
-   grep -F 'proxy.golang.org/github.com/!dani!deer/go-filesink/@v/v0.2.0.' download.trace
+   grep -F 'proxy.golang.org/' download.trace
+   grep -F "/@v/$version." download.trace
    grep -F 'sum.golang.org/lookup/' download.trace
+   grep -F 'sum.golang.org/tile/' download.trace
+   grep -F '"Path": "github.com/DaniDeer/go-filesink"' download.json
+   grep -F "\"Version\": \"$version\"" download.json
    grep -E '"(Zip|GoMod|Sum|GoModSum)"' download.json
-   test -s "$GOMODCACHE/cache/download/github.com/!dani!deer/go-filesink/@v/v0.2.0.zip"
-   test -s "$GOMODCACHE/cache/download/github.com/!dani!deer/go-filesink/@v/v0.2.0.mod"
+   escaped_module='github.com/!dani!deer/go-filesink'
+   zip_path="$GOMODCACHE/cache/download/$escaped_module/@v/$version.zip"
+   mod_path="$GOMODCACHE/cache/download/$escaped_module/@v/$version.mod"
+   test -s "$zip_path"
+   test -s "$mod_path"
+   printf 'Module ZIP bytes: '; wc -c < "$zip_path"
+   sha256sum "$zip_path"
+   )
    ```
 
-   The separate module has no prior checksum entries, the fresh download trace
-   must show the checksum database lookup, and the JSON and nonempty cache
-   files establish the downloaded module ZIP and `go.mod`. Record `Sum` and
-   `GoModSum`, the printed proxy and checksum-database trace lines, and the
-   explicit `go env` settings in the release record. Preserve TLS and checksum
-   verification; do not use direct-fetch fallback or local replacements.
-4. Verify the indexed package at
-   [pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
-   Confirm the version, module identity, public API, and MIT license. If
-   indexing is pending, report that rather than creating another tag.
-5. Remove only the disposable consumer directory and cache created for this
-   check. Preserve all unrelated files.
+   Record proxy metadata, `.mod`, and ZIP requests; the checksum database
+   lookup and tile; `Sum`; `GoModSum`; ZIP size and SHA-256; and the explicit
+   environment settings. Go proxy traces may URL-encode exclamation marks as
+   `%21`; the checks match the proxy host and version endpoint without
+   requiring a literal encoding. The single-quoted `escaped_module` is
+   expanded through a variable for filesystem checks, avoiding interactive
+   Bash history expansion. Preserve TLS and checksum verification. Do not use
+   direct VCS module-download fallback or local replacements.
 
-### Post-publication documentation reconciliation
+4. Verify the version-specific Go Reference page at
+   `https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0` (replace the
+   version for a later release). Confirm module identity, version, public API,
+   and the displayed license name; a version-specific license link alone does
+   not establish the rendered license name. If indexing is unavailable, record
+   that rather than creating another tag.
 
-After publication and successful public consumer acceptance, make a separate
-documentation-only update on current `main`; never amend or move the release
-tag. Reconcile the current README installation/version guidance, usage
-instructions and API links, release record, qualification evidence, and
-roadmap. Remove candidate-only warnings from current documentation and make
-v0.2.0 the presented published release while retaining v0.1.0 as historical
-qualification evidence. Record the actual v0.2.0 tag, commit and tree, hosted
-qualification workflow, public consumer result, module `Sum` and `GoModSum`,
-independent checksum-lookup evidence, and pkg.go.dev indexing status. Validate
-and deploy that documentation update
-through the existing documentation workflow. This is a separate post-publication
-workflow step, not part of candidate preparation.
-
-For supported operating conditions and limitations, see
-[storage and recovery](storage-recovery.md),
-[operations](operations.md), and the
-[qualification record](qualification.md).
+5. Remove only the disposable directories and caches created by these checks.
+   Preserve unrelated files.

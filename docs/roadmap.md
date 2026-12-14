@@ -8,14 +8,14 @@ v0.1.0 is published and qualified within the scope in the
 `5794587d9096b43695637c0796fc34811b6cf0e7`; final qualification and Pages
 passed in [workflow 49272076851](https://github.com/DaniDeer/go-filesink/actions/runs/49272076851).
 
-v0.2.0 is in release preparation. Merged main
-`39821522f358bb6b7cb389ff110070f13ba525f4`, tree
-`9c29475bf0b2809befbfd97d15b06559af25d2f3`, includes managed maintenance
-from PR #31. The merged-main workflow
-[49316927289](https://github.com/DaniDeer/go-filesink/actions/runs/49316927289)
-passed canonical, Go 1.26.2, all native checks, and Pages. This preparation
-does not publish or tag v0.2.0; owner publication approval remains separate.
-See [release readiness](release.md).
+v0.2.0 is published. Its tag points to
+`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`, tree
+`f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`. Main workflow
+[49338649512](https://github.com/DaniDeer/go-filesink/actions/runs/49338649512)
+passed canonical quality, Go 1.26.2 compatibility, all three native checks,
+and GitHub Pages deployment. The owner-approved consumer and distribution
+acceptance is recorded in [qualification](qualification.md); release details
+are in the [release record](release.md).
 
 ## GFS-E04: go-logx integration design
 
@@ -51,9 +51,16 @@ go-logx or hyperv-connect.
 
 ## Deferred research
 
+These issues remain deferred pending concrete consumer requirements:
+
+- [#25 Inventory and reservation scalability](https://github.com/DaniDeer/go-filesink/issues/25).
+- [#26 Operational statistics](https://github.com/DaniDeer/go-filesink/issues/26).
+- [#27 Time-based rotation](https://github.com/DaniDeer/go-filesink/issues/27).
+- [#28 Sustained maintenance and storage pressure](https://github.com/DaniDeer/go-filesink/issues/28).
+- [#33 Operation observer](https://github.com/DaniDeer/go-filesink/issues/33).
+- [#34 Stable operation and failure classifications](https://github.com/DaniDeer/go-filesink/issues/34).
+
 Large archive inventories can increase maintenance validation cost. Future
-profiling and any further workload qualification should use real consumer
-requirements; no latency, fairness, convergence, or physical storage-quota
-guarantee is implied. Stable public operation classification and optional
-observer/statistics APIs are also deferred until a concrete consumer need is
-established. See the [performance characterization](performance.md).
+profiling and workload qualification should use real consumer requirements;
+no latency, fairness, convergence, or physical storage-quota guarantee is
+implied. See the [performance characterization](performance.md).
