@@ -2,8 +2,9 @@
 
 This record links the accepted C0–C6 work to exact source revisions and hosted
 evidence. The standalone Alternative C architecture was accepted by the owner
-on 2026-12-13 within the limitations recorded here. It does not constitute
-go-logx integration or release-publication approval.
+on 2026-12-13 within the limitations recorded here and published as v0.2.0
+after separate owner release approval. It does not constitute go-logx
+integration approval.
 
 ## Accepted milestone revisions
 
@@ -17,6 +18,7 @@ go-logx integration or release-publication approval.
 | C5 | PR #15 head `0229af8ec05722f490cc5e129fe2b641f1b86474`, tree `4900966039988e84be56fc2e9ee88d0a1fd8534f`; merged main `ce9aa95e221b2191e89c45a655a30a0451d8c4a5`. | All five checks passed in workflow [49090742272](https://github.com/DaniDeer/go-filesink/actions/runs/49090742272). Bounded-storage follow-up `5291ca01d2a614980592bfa67d57b71e59408cee` passed all five in [49089950747](https://github.com/DaniDeer/go-filesink/actions/runs/49089950747). |
 | C6 | PR #16 head `eeb6eea2bfd05f41a48e8899db6dff3725a5bc35`, tree `447180aab3f61197ff8fffcf1f9d14d02dc74a61`; merged main `15f551e64a3d0dbb89eed1273c2b038e5db2adfa`. | All five checks passed in workflow [49102557891](https://github.com/DaniDeer/go-filesink/actions/runs/49102557891); merged-main workflow [49103380706](https://github.com/DaniDeer/go-filesink/actions/runs/49103380706) also passed. |
 | Documentation review | PR #17 corrected head `acea29a0a3eb08a0cc07037b01d9054ab5e1594c`; merged main `bd4edcb75432e0a84b33fe8dfaa576ee85df9aae`, tree `eca199f91c97d1b25d9bf20362f84247d410a226`. | Merged-main workflow [49107160614](https://github.com/DaniDeer/go-filesink/actions/runs/49107160614) passed all five checks. |
+| GFS-E05.2 / v0.2.0 | PR #31 managed-maintenance implementation; published tag commit `f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`, tree `f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`. | Main workflow [49338649512](https://github.com/DaniDeer/go-filesink/actions/runs/49338649512) passed all five checks and Pages deployment. Owner-approved external consumer and distribution verification is recorded below. |
 
 ## Native correctness and storage evidence
 
@@ -76,7 +78,7 @@ gate includes `govulncheck` for native and Windows build contexts. The prior
 release record noted an `encoding/json` module-level advisory that was not
 reachable through imported symbols, and a later local C6 database fetch
 timed out through the configured proxy while TLS verification remained on.
-On this consolidation candidate, `verify-security.sh` completed both native
+For the v0.2.0 release baseline, `verify-security.sh` completed both native
 Linux AMD64 and Windows AMD64 analyses against the pinned database (updated
 2026-12-11). Both reported **No vulnerabilities found**; no reachable,
 imported-package, module-only, or feed/network findings were reported. The
@@ -160,7 +162,8 @@ platforms.
 
 Standalone Alternative C is accepted within this scope. The open
 [go-logx integration design](integration/go-logx.md) and its consumer
-decisions are separate. Release preparation is in [release readiness](release.md).
+decisions are separate. Publication and external distribution evidence are in
+the [release record](release.md).
 
 ## GFS-E05.2 managed maintenance
 
@@ -203,3 +206,27 @@ additional sentinel taxonomy, or stable operation enumeration is introduced.
 Future operation classification and observer/statistics designs remain
 deferred until concrete consumer requirements are established. This is an
 architecture disposition, not an implementation change or release blocker.
+
+## v0.2.0 publication and distribution acceptance
+
+The owner published v0.2.0 on 2026-12-14. Its tag and main point to commit
+`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`, tree
+`f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`. Release identity was verified
+against the published GitHub Release, tag, and remote main. The release is
+neither a draft nor a prerelease. The v0.1.0 tag remains at
+`2952a873c7ac999bd4e395ba689e0928c551303b`.
+
+The owner completed consumer, independent distribution, and Go Reference
+verification in the go-logx GitHub Codespace. These are owner-executed results,
+not claims that public downloads succeeded in the Codex Cloud Nix container.
+The consumer selected v0.2.0 in a fresh isolated module, verified modules,
+passed manual and managed file-content smoke tests, and observed zero managed
+maintenance failures after Close. Independent proxy and checksum evidence,
+checksums, exact environment, and Go Reference API-entry evidence are recorded
+in the [release record](release.md). These checks verify public distribution
+and API consumption; they do not repeat GFS-E05 qualification or test
+scheduled-maintenance timing.
+
+This completes standalone v0.2.0 acceptance. GFS-E04 consumer design and
+GFS-11 remain separate; the deferred research issues listed in the
+[roadmap](roadmap.md) remain open.

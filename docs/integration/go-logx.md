@@ -17,7 +17,7 @@ The legacy adapter uses an 8 KiB buffer, 100 MiB rotation, five backups, a
 30-day age policy, and gzip. Verify its effective configuration before
 migration. These are consumer inputs, not go-filesink defaults.
 
-| Consumer setting | Candidate go-filesink mapping | Open integration decision |
+| Consumer setting | Published go-filesink mapping | Open integration decision |
 | --- | --- | --- |
 | Active file | `Config.Filename` | Preserve path and hand off only after the old writer stops. |
 | 100 MiB threshold | `Config.MaxBytes = 100 * 1024 * 1024` | Confirm effective value and oversized-record expectations. |
