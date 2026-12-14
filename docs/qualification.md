@@ -105,10 +105,21 @@ npm source archive and SHA-256 pin in
 before lint and site generation. The selected browser bundle has no static or
 dynamic module imports; its optional Worker path is used by ELK layouts, which
 these flowchart and sequence diagrams do not request. The separate ESM
-distribution has chunks and is not used. All six current diagrams rendered in
-a browser preview with a restrictive same-origin content security policy, so
-their rendering did not depend on external network access. Mermaid's MIT
-license and its published third-party notice are preserved
+distribution has chunks and is not used. On 2026-12-14, all six current
+diagrams were rendered from revision `9fd6627978d91e768dee6bb5592493704d6ec1e9`
+in Chromium 156.0.8078.79 on Linux. The local preview server sent this policy:
+
+```text
+default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'
+```
+
+This blocked external script and connection requests. The browser loaded the
+versioned Mermaid bundle and Zensical assets from the local preview only; the
+six diagrams rendered without an external Mermaid request. Desktop rendering
+was checked at the default viewport in light and dark themes. A narrower layout
+was inspected at 175% browser zoom, reducing the CSS viewport to roughly 680
+pixels; this is a narrow-width check, not mobile-device emulation. Mermaid's
+MIT license and its published third-party notice are preserved
 in [`third-party/mermaid-LICENSE.txt`](third-party/mermaid-LICENSE.txt) and
 [`third-party/mermaid-THIRD_PARTY_NOTICES.txt`](third-party/mermaid-THIRD_PARTY_NOTICES.txt).
 Future third-party material must retain its applicable notices. The project

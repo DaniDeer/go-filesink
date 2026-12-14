@@ -69,9 +69,9 @@ sequenceDiagram
   accTitle: Separate compression and recovery maintenance paths
   accDescr: Maintain captures a finite set for recovery and compression. Normal compression creates an exclusive stage and streams into it outside both operation locks before no-replace publication. Published-gzip recovery instead compares existing raw and gzip files outside both locks, then performs verified cleanup. Final retention uses a separate current inventory.
 
-  participant Maint as "Admitted Maintain"
+  participant Maint as Admitted Maintain
   participant Store as storeMu
-  participant FS as "Archive filesystem"
+  participant FS as Archive filesystem
 
   Maint->>Store: Validate current state and capture finite set
   alt Normal compression
@@ -131,9 +131,9 @@ sequenceDiagram
 
   actor Caller
   participant Maint as Admitted Maintain
-  participant Active as "Active-operation path"
+  participant Active as Active-operation path
   participant Life as lifeMu
-  participant Store as "Serialized store phases"
+  participant Store as Serialized store phases
 
   Maint->>Store: Validate and reserve
   Maint->>Maint: Stream outside operation locks
@@ -146,11 +146,15 @@ sequenceDiagram
     Maint->>Maint: Compress or compare bytes
   and
     Caller->>Life: Close begins and admission closes
-    Life-->>Caller: Waits for admitted operations
+    Note over Life,Caller: Close waits for admitted operations to drain.
   end
   Note over Life,Caller: Requests arriving after Close begins are rejected with fs.ErrClosed.
   Maint->>Store: Revalidate and commit
   Maint->>Store: Final inventory and retention assessment
+  Maint-->>Life: Release admission after handles and reservations drain
+  Life-->>Caller: Drain completes
+  Caller->>Active: Close active handle once
+  Active-->>Caller: Return cached cleanup result
 ```
 
 *This illustrates a progress path during streaming, not lock-free execution, fairness, or a latency bound.*

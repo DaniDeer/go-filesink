@@ -27,7 +27,10 @@ path:.#zensical -- serve` from the repository root. The helper stages the
 pinned Mermaid runtime for the lifetime of the preview and removes it when the
 server exits. The strict production build uses the same helper through
 `scripts/verify-documentation.sh` and is part of the canonical documentation
-gate.
+gate. The helper uses an exclusive directory lock to serialize concurrent
+preview and build commands. If it is killed without running cleanup, check the
+PID in `docs/assets/javascripts/.mermaid-runtime.lock/pid` and remove the stale
+lock only after confirming that process is no longer running.
 
 ## Pinned toolchain and devcontainer updates
 

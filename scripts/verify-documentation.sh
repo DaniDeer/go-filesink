@@ -86,4 +86,7 @@ for check in \
     fi
 done
 
+echo "=== Mermaid runtime staging ownership regression ==="
+"$ROOT/scripts/test-mermaid-runtime-lock.sh"
+
 echo "All documentation checks passed."
