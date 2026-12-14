@@ -29,18 +29,26 @@ server exits. The strict production build uses the same helper through
 `scripts/verify-documentation.sh` and is part of the canonical documentation
 gate. The helper uses an exclusive directory lock to serialize concurrent
 preview and build commands. Forced termination can leave both the staging lock
-and the staged Mermaid asset behind. Do not remove either until you have
-confirmed that they belong to the abandoned run:
+and the staged Mermaid asset behind. It can also interrupt staging before the
+PID file or asset is created, so either may be absent. A missing file does not
+prove that the lock is stale. Inspect the remaining entries without changing
+them, then establish that no active process owns or uses the staging state:
 
-1. Read the PID in `docs/assets/javascripts/.mermaid-runtime.lock/pid` and use
-   the platform process listing to verify the command and checkout path, then
-   confirm that wrapper invocation is no longer running; do not rely on the PID
-   alone because the operating system may have reused it. Also confirm that no
-   preview, build, or renderer process for this checkout still uses the staged
-   asset. Check that the lock directory contains only the expected `pid` file;
-   preserve any additional or unfamiliar entry.
-2. Verify that `docs/assets/javascripts/mermaid-12.4.1.min.js` is a regular
-   file, not a symlink, and compare its bytes with the pinned runtime output:
+1. Use the platform process listing to check for the wrapper and checkout path,
+   and for any preview, build, or renderer process for this checkout that could
+   still use the staged asset. If the lock's
+   `docs/assets/javascripts/.mermaid-runtime.lock/pid` file exists, verify that
+   its PID and command identify the wrapper for this checkout and confirm that
+   invocation is no longer running. Do not rely on the PID alone because the
+   operating system may have reused it. If the PID file is absent, use other
+   available run records and lock-directory metadata to establish ownership.
+   Check that the lock directory contains only the expected `pid` file, or is
+   empty if staging stopped before creating it. Preserve any additional or
+   unfamiliar entry.
+2. If the staged asset
+   `docs/assets/javascripts/mermaid-12.4.1.min.js` exists, verify it is a
+   regular file, not a symlink, and compare its bytes with the pinned runtime
+   output:
 
    ```sh
    runtime="$(nix build --no-update-lock-file --no-link --print-out-paths path:.#mermaid-runtime)"
@@ -48,17 +56,20 @@ confirmed that they belong to the abandoned run:
      "$runtime/share/mermaid/mermaid-12.4.1.min.js"
    ```
 
-   Corroborate the lock PID, file identity, and modification time with the
-   abandoned wrapper invocation or available run evidence. A matching hash
+   Corroborate the lock ownership, file identity, and modification time with
+   the abandoned wrapper invocation or available run evidence. A matching hash
    alone does not establish ownership. The helper refuses to overwrite a
    pre-existing asset, so preserve any file whose history or ownership is
-   ambiguous.
-3. Only when both artifacts are confirmed to belong to the abandoned run,
-   remove the exact asset, then the lock's `pid` file, then the lock directory:
+   ambiguous. If the asset is absent, skip this check; only recover the lock if
+   its ownership can still be established independently.
+3. Only after confirming that no process remains and establishing that each
+   existing artifact belongs to the abandoned run, remove the confirmed asset
+   if present, remove the lock's `pid` file if present, then remove the now
+   empty lock directory with `rmdir`:
 
    ```sh
-   rm docs/assets/javascripts/mermaid-12.4.1.min.js
-   rm docs/assets/javascripts/.mermaid-runtime.lock/pid
+   rm -f docs/assets/javascripts/mermaid-12.4.1.min.js
+   rm -f docs/assets/javascripts/.mermaid-runtime.lock/pid
    rmdir docs/assets/javascripts/.mermaid-runtime.lock
    ```
 
@@ -97,10 +108,15 @@ narrow patch to load Mermaid from the site root instead. `nix/mermaid-runtime.ni
 pins Mermaid 12.4.1 and its npm source archive hash; the preview and
 documentation gate stage its standalone browser bundle locally, so the
 generated site needs no Mermaid CDN. To update it, change the exact package
-version and hash, inspect the bundle for dynamically loaded chunks or assets,
-retain its license and third-party notices, and verify rendering with external
-network access blocked. Do not add a mutable alias, Node.js toolchain, or
-alternate renderer.
+version and source hash, inspect the bundle for dynamically loaded chunks or
+assets, and update the version-dependent reference consistently in
+`nix/mermaid-runtime.nix`, the local URL patch in `nix/zensical.nix`,
+`scripts/with-mermaid-runtime.sh`, `scripts/verify-documentation.sh`,
+`scripts/test-mermaid-runtime-lock.sh`, `.gitignore`, this guide, and
+`docs/qualification.md`. Update the applicable Mermaid license and
+third-party notices under `docs/third-party/` as well. Then run the canonical
+documentation checks and verify browser rendering with external network access
+blocked. Do not add a mutable alias, Node.js toolchain, or alternate renderer.
 
 See [architecture](docs/architecture.md),
 [operations](docs/operations.md),

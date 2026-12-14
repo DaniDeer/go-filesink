@@ -147,7 +147,7 @@ sequenceDiagram
     Maint->>Maint: Compress or compare bytes
   and
     Caller->>Close: Close() once
-    Close->>Life: Stop admission; wake queued Maintain callers
+    Close->>Life: Stop admission, wake queued Maintain callers
     Note over Close,Life: Close waits for admitted operations to drain with lifeMu released.
   end
   Note over Life,Caller: Requests arriving after Close begins are rejected with fs.ErrClosed.
