@@ -87,6 +87,7 @@
         system:
         let
           pkgs = mkPkgs system;
+          mermaidRuntime = pkgs.callPackage ./nix/mermaid-runtime.nix { };
         in
         {
           toolchain = pkgs.buildEnv {
@@ -96,6 +97,8 @@
           };
 
           zensical = zensicalPackage system;
+
+          mermaid-runtime = mermaidRuntime;
         }
       );
 

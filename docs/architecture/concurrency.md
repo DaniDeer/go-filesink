@@ -66,37 +66,33 @@ the store lock for a long comparison.
 
 ```mermaid
 sequenceDiagram
-  accTitle: Maintain phases and lock ownership
-  accDescr: Maintain is admitted once, captures a finite verified work set, and reserves verified files under storeMu. Compression or recovery comparison streams outside both operation locks. Commit revalidates identities before no-replace publication and conservative cleanup. Final inventory and retention run as a separate serialized transaction.
+  accTitle: Separate compression and recovery maintenance paths
+  accDescr: Maintain captures a finite set for recovery and compression. Normal compression creates an exclusive stage and streams into it outside both operation locks before no-replace publication. Published-gzip recovery instead compares existing raw and gzip files outside both locks, then performs verified cleanup. Final retention uses a separate current inventory.
 
-  actor Caller
-  participant Life as lifeMu
-  participant Maint as Maintain
+  participant Maint as "Admitted Maintain"
   participant Store as storeMu
-  participant Active as activeMu / active file
-  participant FS as Archive filesystem
+  participant FS as "Archive filesystem"
 
-  Caller->>Life: Admit one Maintain
-  Life-->>Maint: Admission granted; release lifeMu
-  Maint->>Store: Hold storeMu; validate health and current identity
-  Maint->>FS: Capture finite work set; reserve selected segment; open verified handles and exclusive stage
-  Note over Maint,FS: Release storeMu before streaming. Compression or raw/gzip comparison runs with neither operation lock held.
-  par During the stream
-    Caller->>Active: Write / Sync / Rotate
-    Active-->>Caller: May progress, serialized by activeMu
-  and
-    Caller->>Life: Close starts; stop admission
-    Life-->>Caller: Wait for admitted Maintain
-  and
-    Maint->>FS: Compress or compare bytes
+  Maint->>Store: Validate current state and capture finite set
+  alt Normal compression
+    Maint->>Store: Verify and reserve raw. Open raw and create exclusive stage
+    Note over Maint,Store: Release storeMu. Stream outside both locks.
+    Maint->>FS: Compress. Close encoder, sync stage, close handles
+    Maint->>Store: Revalidate current health and identities
+    Store->>FS: No-replace hard-link publish gzip. Remove stage alias, then raw
+  else Published-gzip recovery
+    Maint->>Store: Verify and reserve existing raw and gzip. Open both
+    Note over Maint,Store: Release storeMu. Compare outside both locks.
+    Maint->>FS: Compare decoded gzip with raw, then close handles
+    Maint->>Store: Revalidate current health and identities
+    Store->>FS: Remove verified names after exact match
   end
-  Maint->>Store: Reacquire storeMu; revalidate health, identities, reservation
-  Maint->>FS: No-replace publish; remove only verified aliases / raw
-  Maint->>Store: Hold storeMu for final inventory, retention plan, deletions, assessment
-  Maint-->>Life: Release admission after owned handles and reservations drain
+  Note over Maint,FS: Raw plus stage recovery reconciles names and creates no stage or gzip.
+  Maint->>Store: Final inventory and retention use current completed archives
+  Maint-->>Maint: Release admission after handles and reservations drain
 ```
 
-*Setup and namespace transitions are serialized. Long compression and recovery comparison run outside both operation locks; final retention is a separate serialized transaction.*
+*Compression and published-gzip comparison use different streaming paths. Only normal compression creates a stage and publishes gzip. Raw-plus-stage recovery reconciles an already interrupted layout. Final retention is a separate transaction over the current completed archive inventory.*
 
 If rotation publishes terminal failure during streaming, maintenance stops
 before another destructive transition or retention, closes owned handles,
@@ -131,28 +127,30 @@ contracts.
 ```mermaid
 sequenceDiagram
   accTitle: Active operations during maintenance
-  accDescr: During a long compression or recovery stream outside operation locks, Write, Sync, and Rotate may progress. Setup, commit, scans, and retention are serialized and may contend. Close rejects new admissions and waits for admitted Maintain to finish or stop safely.
+  accDescr: During a long compression or recovery stream outside operation locks, already-admitted Write, Sync, and Rotate operations may progress. Setup, commit, scans, and retention are serialized and may contend. Once Close begins, new operations are rejected and Close waits for admitted Maintain to finish or stop safely.
 
   actor Caller
   participant Maint as Admitted Maintain
-  participant Active as Active-operation path
+  participant Active as "Active-operation path"
   participant Life as lifeMu
-  participant Store as Serialized store phases
+  participant Store as "Serialized store phases"
 
   Maint->>Store: Validate and reserve
   Maint->>Maint: Stream outside operation locks
-  par During the stream
-    Caller->>Active: Write / Sync / Rotate
+  Caller->>Life: Admit Write, Sync, or Rotate while admission is open
+  Life-->>Active: Grant admission and release lifeMu
+  par Already-admitted work and Close
+    Caller->>Active: Write, Sync, or Rotate
     Active-->>Caller: May complete
   and
     Maint->>Maint: Compress or compare bytes
   and
-    Caller->>Life: Close begins; admission closes
-    Life-->>Caller: Waits for admitted Maintain
+    Caller->>Life: Close begins and admission closes
+    Life-->>Caller: Waits for admitted operations
   end
+  Note over Life,Caller: Requests arriving after Close begins are rejected with fs.ErrClosed.
   Maint->>Store: Revalidate and commit
   Maint->>Store: Final inventory and retention assessment
-  Note over Caller,Maint: Close waits for this admitted pass; no fairness or latency bound is promised.
 ```
 
 *This illustrates a progress path during streaming, not lock-free execution, fairness, or a latency bound.*

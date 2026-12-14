@@ -60,17 +60,20 @@ flowchart TD
   Store["Archive-store ownership<br/>Verified namespace · reservations · inventory"]
   Scheduler["Caller-owned schedule"]
   Maintain["Explicit Maintain call"]
-  Work["Finite verified work set<br/>Recovery · compression · retention"]
+  Transform["Finite verified transformation work set<br/>Recovery · compression"]
+  Retention["Separate final retention transaction<br/>Current completed archive inventory<br/>Includes later rotations"]
 
   Caller --> API
   API --> Active
   API --> Store
   Scheduler -->|calls| Maintain
-  Maintain --> Work
-  Work --> Store
+  Maintain --> Transform
+  Transform --> Store
+  Maintain --> Retention
+  Retention --> Store
 ```
 
-*The caller decides when to maintain and how to report errors. The sink owns file operations and archive transitions; it creates no worker, timer, or queue.*
+*The finite transformation set covers recovery and compression. After it completes, retention uses a separately validated current inventory, including completed archives created since the set was captured. The caller schedules `Maintain` and handles its errors; the sink creates no worker, timer, or queue.*
 
 ```mermaid
 flowchart TD

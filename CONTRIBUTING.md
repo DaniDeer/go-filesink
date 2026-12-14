@@ -21,10 +21,13 @@ documentation lint, local links and strict site build. Keep Go module
 operations read-only and `GOTOOLCHAIN=local`. Coverage is reported against
 the 90% release target; CI does not apply an artificial threshold.
 
-For a local documentation preview, run `nix run --no-update-lock-file
-.#zensical -- serve` from the repository root. The strict production build is
-performed by `scripts/verify-documentation.sh` and is part of the canonical
-documentation gate.
+For a local documentation preview, run `nix develop --no-update-lock-file
+--command ./scripts/with-mermaid-runtime.sh nix run --no-update-lock-file
+path:.#zensical -- serve` from the repository root. The helper stages the
+pinned Mermaid runtime for the lifetime of the preview and removes it when the
+server exits. The strict production build uses the same helper through
+`scripts/verify-documentation.sh` and is part of the canonical documentation
+gate.
 
 ## Pinned toolchain and devcontainer updates
 
@@ -51,9 +54,16 @@ remove digest pins or automate their replacement.
 Use concise Mermaid code fences beside the authoritative Markdown contracts.
 When an architecture or synchronization contract changes, update the affected
 diagram and its explanatory text in the same change. Keep diagrams readable at
-phone width and verify them in the Zensical preview. Mermaid rendering is built
-into the pinned Zensical toolchain; do not add an external CDN or another
-renderer.
+phone width and verify them in the Zensical preview. Zensical UI 0.0.45 loads
+Mermaid from unpkg when no global is present. The Nix packaging applies a
+narrow patch to load Mermaid from the site root instead. `nix/mermaid-runtime.nix`
+pins Mermaid 12.4.1 and its npm source archive hash; the preview and
+documentation gate stage its standalone browser bundle locally, so the
+generated site needs no Mermaid CDN. To update it, change the exact package
+version and hash, inspect the bundle for dynamically loaded chunks or assets,
+retain its license and third-party notices, and verify rendering with external
+network access blocked. Do not add a mutable alias, Node.js toolchain, or
+alternate renderer.
 
 See [architecture](docs/architecture.md),
 [operations](docs/operations.md),
