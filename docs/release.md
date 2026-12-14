@@ -113,9 +113,11 @@ notes. Do not create a tag or publish until that explicit approval is given.
 
 After the owner publishes v0.2.0:
 
-Run steps 1–2 in one shell session so the cleanup trap remains active through
-the consumer build and execution. Use a separate shell session for step 3 so
-the independent checksum check owns its own temporary directory and cleanup.
+Run steps 1–2 in one dedicated subshell, keeping its cleanup trap active
+through the consumer build and execution. Exit that subshell after `go run .`
+so it cleans its own temporary directory and module cache. Run step 3 in a
+separate subshell and exit it after the checksum check; its cleanup is limited
+to that procedure's temporary directory and module cache.
 
 1. In a disposable, physically resolved working directory outside this
    repository, initialize a consumer module and explicitly prevent inherited
