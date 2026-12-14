@@ -6,9 +6,10 @@
 
 An explicitly owned rotating file writer for Go. It provides accurate
 `io.Writer` byte counts, no-replace rotation, archive recovery, compression,
-and retention. Use `Open` with caller-scheduled maintenance or opt in to
-fixed-delay managed maintenance with `OpenManaged`. Production code uses only
-the Go standard library.
+and retention. The published v0.1.0 API uses `Open` with caller-scheduled
+maintenance. This branch also contains the unreleased `OpenManaged` API;
+`v0.1.0` does not include it. Production code uses only the Go standard
+library.
 
 ## Install
 
@@ -25,6 +26,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"log"
 
 	filesink "github.com/DaniDeer/go-filesink"
@@ -40,8 +42,13 @@ func run() (err error) {
 	}
 	defer func() { err = errors.Join(err, sink.Close()) }()
 
-	if _, err := sink.Write([]byte("service started\n")); err != nil {
+	record := []byte("service started\n")
+	n, err := sink.Write(record)
+	if err != nil {
 		return err
+	}
+	if n != len(record) {
+		return io.ErrShortWrite
 	}
 	return sink.Sync()
 }
@@ -67,8 +74,8 @@ the handle and returns its cached cleanup result; it does not call `Sync` or
   `Rotate` explicitly.
 - Preserve write boundaries across segments, including oversized writes.
 - Run compression recovery, streaming gzip, and retention synchronously with
-  explicit `Maintain` calls or fixed-delay `OpenManaged` passes; inspect
-  failures through a bounded diagnostic snapshot.
+  explicit `Maintain` calls. This branch's unreleased `OpenManaged` API adds
+  opt-in fixed-delay passes and a bounded diagnostic snapshot.
 - Permit active writes, syncs, and rotations during long compression or
   recovery-comparison streams.
 - Use as an `io.Writer`, including with `slog.NewJSONHandler`.
@@ -83,6 +90,9 @@ the handle and returns its cached cleanup result; it does not call `Sync` or
 - `Open` has no worker and leaves maintenance scheduling and errors to the
   caller. `OpenManaged` owns one maintenance worker per sink. Neither mode
   performs implicit initial or shutdown maintenance.
+- With manual `Open`, stop and join every caller-owned maintenance scheduler
+  before calling `Close`. `Close` only stops the worker created by
+  `OpenManaged`.
 - Retention limits apply to completed archives at the final maintenance
   assessment. They are not a physical storage quota; allow room for raw and
   staged gzip data.

@@ -27,7 +27,9 @@ cross the threshold. A request larger than the threshold can occupy an empty
 segment.
 
 With `Open`, call `Maintain` after explicit rotation or from an
-application-owned scheduler. With `OpenManaged`, choose a positive interval
+application-owned scheduler. Stop and join every such caller-owned scheduler
+before calling `Close`; Close cannot stop a scheduler the caller created.
+With `OpenManaged`, choose a positive interval
 using archive growth, temporary disk capacity, and the acceptable contention
 of inventory and retention transactions. Scheduled passes retry
 nonterminal failures at the next interval and stop after terminal `ErrFailed`.
@@ -65,8 +67,10 @@ recursively log through the same failing sink. In managed mode, inspect
 
 ## Shutdown
 
-Stop producers first. `Close` stops and joins the managed timer before draining
-admitted operations; it does not cancel an active filesystem operation.
+Stop producers first. In manual mode, stop and join the caller-owned
+maintenance scheduler before `Close`. In managed mode, `Close` stops and joins
+the sink's timer worker before draining admitted operations; it does not
+cancel an active filesystem operation.
 Flush any caller-owned buffer. Call `Sync` if the application's delivery
 policy requires it. Always call `Close` and retain its cached cleanup result,
 even if an earlier operation failed. A shutdown maintenance pass is never

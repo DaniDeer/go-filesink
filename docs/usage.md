@@ -8,6 +8,10 @@ go get github.com/DaniDeer/go-filesink@v0.1.0
 
 The module path is `github.com/DaniDeer/go-filesink`; import it as package
 `filesink`. See the [API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink).
+The published v0.1.0 API has manual `Open` and `Maintain` only. The
+`OpenManaged` and `MaintenanceDiagnostics` APIs documented below are
+unreleased changes on this branch; they are not available after installing
+v0.1.0 and require a later published release.
 
 ## Acquire a sink
 
@@ -54,25 +58,24 @@ available in either mode.
 ```go
 import (
 	"errors"
+	"io"
 	"time"
 
 	filesink "github.com/DaniDeer/go-filesink"
 )
 
-func runManaged(config filesink.Config, record []byte, report func(error)) (err error) {
+func runManaged(config filesink.Config, record []byte) error {
 	sink, err := filesink.OpenManaged(config, 5*time.Minute)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, sink.Close()) }()
-
-	if _, err := sink.Write(record); err != nil {
-		return err
+	n, writeErr := sink.Write(record)
+	if writeErr == nil && n != len(record) {
+		writeErr = io.ErrShortWrite
 	}
-	if diagnostics := sink.MaintenanceDiagnostics(); diagnostics.Last != nil {
-		report(diagnostics.Last)
-	}
-	return nil
+	closeErr := sink.Close() // joins any admitted maintenance pass
+	diagnostics := sink.MaintenanceDiagnostics()
+	return errors.Join(writeErr, diagnostics.First, diagnostics.Last, closeErr)
 }
 ```
 

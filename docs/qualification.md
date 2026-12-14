@@ -177,17 +177,18 @@ followed it on the feature branch.
 | --- | --- | --- |
 | Focused managed lifecycle and C4 streaming/Close regressions | Focused `go test -race` selection in the qualified mounted Nix runtime | PASS; 100 repetitions |
 | Complete race-enabled regression suite | `./scripts/verify-tests.sh` through `./scripts/verify-all.sh`; three full repetitions | PASS; 90.4% statement coverage |
+| Final-review canonical rerun | `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` on the corrected working tree, Nix 2.34.0 / Go 1.26.12, Linux AMD64 | PASS; all six gates, 90.4% coverage; security scans reported no vulnerabilities; documentation lint, links, strict site build, and Mermaid runtime staging passed |
 | Go 1.26.2 compatibility | `GOTOOLCHAIN=local CGO_ENABLED=1 ./scripts/verify-native.sh` using the official Go 1.26.2 archive with its published SHA-256 verified | PASS on Linux AMD64 |
-| Worker resource stability | Fifty managed Open/Close cycles each waited for worker completion; goroutine count and existing descriptor lifecycle checks remained stable | PASS for tested cycles |
+| Worker completion | Fifty managed Open/Close cycles each waited for that sink's `maintenanceDone` channel | PASS for tested worker exits; this did not independently measure process goroutines, descriptors, or native handles |
 | Managed acquisition/close cost | `BenchmarkManagedOpenCloseOverhead`, five runs of 100 iterations, Go 1.26.12, Linux AMD64, Nix 2.34.0, four-CPU quota; manual median 25.215 µs/op, managed median 26.836 µs/op. Managed cases used 46 vs 39 allocations/op and about 550 additional bytes/op. | Measured descriptive startup/join cost only; not a steady-state or statistical claim |
 | Bounded-storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was skipped because this runtime did not provide a separately verified disposable bounded filesystem. Existing C5 bounded-storage evidence is unchanged. | NOT RUN for this milestone |
 | Documentation | Markdown lint, local links, strict clean Zensical build, Mermaid runtime staging | PASS on the final documentation content |
-| Vulnerability analysis | `verify-security.sh` could not fetch `https://vuln.go.dev/index/modules.json.gz`; the configured proxy timed out. TLS verification remained enabled. | BLOCKED; no new vulnerability result is claimed |
-| Hosted acceptance | PR #31 head `fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`, CI workflow [49301093116](https://github.com/DaniDeer/go-filesink/actions/runs/49301093116), CodeQL runs 49301082385 / 151693646930 | PASS: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, macOS ARM64, and CodeQL. Pages correctly skipped on the feature branch. CodeRabbit review remained in progress at report time. |
+| Vulnerability analysis on the earlier implementation run | `verify-security.sh` could not fetch `https://vuln.go.dev/index/modules.json.gz`; the configured proxy timed out. TLS verification remained enabled. | BLOCKED at that earlier revision; superseded by the successful final-review rerun above |
+| Hosted acceptance before final-review corrections | PR #31 head `fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`, CI workflow [49301093116](https://github.com/DaniDeer/go-filesink/actions/runs/49301093116), CodeQL runs 49301082385 / 151693646930 | PASS on that earlier head: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, macOS ARM64, and CodeQL. Pages correctly skipped on the feature branch. This is historical evidence, not acceptance of the corrected head. |
 
-The six canonical gates did not all complete locally: infrastructure,
-formatting, static analysis, tests/coverage, and documentation passed;
-security was blocked by the vulnerability feed proxy timeout. The Nix
+The earlier implementation run did not complete all six canonical gates
+because its vulnerability-feed request timed out. The final-review rerun
+completed all six gates successfully, including both security scans. The Nix
 environment was Nix 2.34.0 / Go 1.26.12 on Linux AMD64, kernel 6.18.64,
 overlayfs, 4 CPUs, and a 4-CPU / 32-GiB cgroup limit. `flake.lock` remains at
 SHA-256

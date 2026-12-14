@@ -1,8 +1,10 @@
 package filesink
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -61,6 +63,41 @@ func (t *controlledMaintenanceTimer) fire() bool {
 
 type controlledMaintenanceTimers struct {
 	created chan *controlledMaintenanceTimer
+}
+
+type pendingTickShutdownTimer struct {
+	ticks       chan time.Time
+	entered     chan struct{}
+	release     chan struct{}
+	stopped     chan struct{}
+	enteredOnce sync.Once
+	stoppedOnce sync.Once
+	releaseOnce sync.Once
+}
+
+func newPendingTickShutdownTimer() *pendingTickShutdownTimer {
+	return &pendingTickShutdownTimer{
+		ticks:   make(chan time.Time, 1),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		stopped: make(chan struct{}),
+	}
+}
+
+func (t *pendingTickShutdownTimer) channel() <-chan time.Time {
+	t.enteredOnce.Do(func() { close(t.entered) })
+	<-t.release
+	return t.ticks
+}
+
+func (*pendingTickShutdownTimer) reset(time.Duration) {}
+
+func (t *pendingTickShutdownTimer) stop() {
+	t.stoppedOnce.Do(func() { close(t.stopped) })
+}
+
+func (t *pendingTickShutdownTimer) unblock() {
+	t.releaseOnce.Do(func() { close(t.release) })
 }
 
 func newControlledMaintenanceTimers() *controlledMaintenanceTimers {
@@ -136,11 +173,14 @@ func ExampleOpenManaged() {
 	if err != nil {
 		panic(err)
 	}
-	n, err := sink.Write([]byte("started\n"))
-	if err != nil {
-		panic(err)
+	record := []byte("started\n")
+	n, writeErr := sink.Write(record)
+	if writeErr == nil && n != len(record) {
+		writeErr = io.ErrShortWrite
 	}
-	if err := sink.Close(); err != nil {
+	closeErr := sink.Close()
+	diagnostics := sink.MaintenanceDiagnostics()
+	if err := errors.Join(writeErr, diagnostics.First, diagnostics.Last, closeErr); err != nil {
 		panic(err)
 	}
 	fmt.Println(n)
@@ -285,23 +325,82 @@ func TestManagedLoopStopsWhenAdmissionIsRejected(t *testing.T) {
 	}
 }
 
-func TestManagedLoopStopWithPendingTimerDoesNotRunMaintenance(t *testing.T) {
-	timer := newControlledMaintenanceTimer(time.Minute)
-	stop, done := make(chan struct{}), make(chan struct{})
-	var calls int
-	go runManagedMaintenance(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, func() (error, bool) {
-		calls++
-		return nil, true
+func TestCloseWithPendingManagedTimerRejectsMaintenanceAdmission(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	timer := newPendingTickShutdownTimer()
+	sink, err := openManaged(Config{Filename: path, Gzip: true}, time.Minute, func(time.Duration) maintenanceTimer {
+		return timer
 	})
-	close(stop)
-	awaitSignal(t, done)
-	if calls != 0 {
-		t.Fatalf("pending timer caused %d passes during shutdown", calls)
+	if err != nil {
+		t.Fatal(err)
 	}
-	select {
-	case <-timer.stopped:
-	default:
-		t.Fatal("worker did not stop its timer")
+	t.Cleanup(func() {
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- sink.Close() }()
+		waitLifecycle(t, sink, func(s *Sink) bool { return s.lifecycle != lifecycleOpen })
+		timer.unblock()
+		if err := awaitValue(t, closeDone); err != nil {
+			t.Error(err)
+		}
+	})
+	awaitSignal(t, timer.entered)
+
+	payload := []byte("must remain raw while Close rejects the pending tick")
+	if n, err := sink.Write(payload); n != len(payload) || err != nil {
+		t.Fatalf("Write = (%d, %v)", n, err)
+	}
+	if err := sink.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(archiveDir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var segment string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			segment = filepath.Join(archiveDir(path), entry.Name())
+			break
+		}
+	}
+	if segment == "" {
+		t.Fatal("Rotate did not create an archive segment")
+	}
+	// #nosec G304 -- segment was discovered under this test's private TempDir.
+	if got, err := os.ReadFile(filepath.Join(segment, rawArchive)); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("Rotate raw bytes = %q, err=%v", got, err)
+	}
+	// Make the timer tick genuinely ready while the worker is poised to enter
+	// its select. Close will transition lifecycle state and signal stop before
+	// the worker is released. Once released, either ready select arm is legal:
+	// a selected tick must still be rejected by lifecycle admission.
+	timer.ticks <- time.Now()
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- sink.Close() }()
+	waitLifecycle(t, sink, func(s *Sink) bool {
+		return s.lifecycle == lifecycleClosing && s.inFlight == 0
+	})
+	timer.unblock()
+	if err := awaitValue(t, closeDone); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	awaitSignal(t, timer.stopped)
+	if got := sink.MaintenanceDiagnostics(); got.Count != 0 || got.First != nil || got.Last != nil {
+		t.Fatalf("rejected pending tick changed diagnostics: %+v", got)
+	}
+	// #nosec G304 -- segment was discovered under this test's private TempDir.
+	if got, err := os.ReadFile(filepath.Join(segment, rawArchive)); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("pending tick modified raw archive: bytes=%q err=%v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(segment, gzipArchive)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("pending tick was admitted after Close began: gzip stat error = %v", err)
+	}
+	if err := sink.Maintain(); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("Maintain after Close = %v, want fs.ErrClosed", err)
+	}
+	if got := sink.MaintenanceDiagnostics().Count; got != 0 {
+		t.Fatalf("shutdown-rejected maintenance changed diagnostics: count=%d", got)
 	}
 }
 
@@ -387,7 +486,7 @@ func TestExplicitAndScheduledMaintenanceShareSingleFlightAdmission(t *testing.T)
 
 func TestMaintenanceDiagnosticsRecordFailuresOnceAndPersist(t *testing.T) {
 	sink, _, root := retentionFixture(t, RetentionPolicy{MaxAge: time.Hour})
-	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	now := time.Now()
 	retentionSegment(t, root, 1, now.Add(-2*time.Hour), map[string]string{rawArchive: "old"})
 	firstCause := errors.New("first unlink failure")
 	runFailingMaintain := func(cause error) error {
@@ -414,7 +513,7 @@ func TestMaintenanceDiagnosticsRecordFailuresOnceAndPersist(t *testing.T) {
 	if diagnostics.Count != 2 || !sameErrorIdentity(diagnostics.First, first) || !sameErrorIdentity(diagnostics.Last, second) {
 		t.Fatalf("diagnostics = (%d, %v, %v), want two exact wrapped errors", diagnostics.Count, diagnostics.First, diagnostics.Last)
 	}
-	if err := sink.maintainLocked(now, os.Remove); err != nil {
+	if err := sink.Maintain(); err != nil {
 		t.Fatalf("successful maintenance = %v", err)
 	}
 	if got := sink.MaintenanceDiagnostics(); got.Count != 2 || !sameErrorIdentity(got.First, first) || !sameErrorIdentity(got.Last, second) {
@@ -472,7 +571,8 @@ func BenchmarkManagedOpenCloseOverhead(b *testing.B) {
 		{name: "managed", managed: true},
 	} {
 		b.Run(mode.name, func(b *testing.B) {
-			dir := b.TempDir()
+			dir, err := filepath.EvalSymlinks(b.TempDir())
+			benchmarkOK(b, err)
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				path := filepath.Join(dir, fmt.Sprintf("active-%d", i))

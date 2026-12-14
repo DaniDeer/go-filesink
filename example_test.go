@@ -1,12 +1,14 @@
 package filesink_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/DaniDeer/go-filesink"
 )
@@ -25,6 +27,7 @@ func ExampleOpen() {
 
 	sink, err := filesink.Open(filesink.Config{Filename: filepath.Join(dir, "events.jsonl")})
 	must(err)
+	defer func() { must(sink.Close()) }()
 	var output io.Writer = sink
 	handler := slog.NewJSONHandler(output, &slog.HandlerOptions{
 		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
@@ -34,8 +37,10 @@ func ExampleOpen() {
 			return attr
 		},
 	})
-	slog.New(handler).Info("job finished", "id", 42)
-	must(errors.Join(sink.Sync(), sink.Close()))
+	record := slog.NewRecord(time.Time{}, slog.LevelInfo, "job finished", 0)
+	record.AddAttrs(slog.Int("id", 42))
+	must(handler.Handle(context.Background(), record))
+	must(sink.Sync())
 
 	root, err := os.OpenRoot(dir)
 	must(err)
