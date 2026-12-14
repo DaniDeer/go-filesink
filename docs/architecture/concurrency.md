@@ -36,9 +36,10 @@ health check and add no path identity syscalls. Record mode performs identity
 and size validation before a write so a partial append can be rolled back
 safely.
 
-`Open` creates no scheduling resources. `OpenManaged` starts one
-instance-local timer worker only after acquisition and lifecycle initialization
-succeed. Scheduled and explicit calls share lifecycle admission and the same
+`Open` with `Buffer.MaxDelay == 0` creates no delivery scheduling resources.
+A positive `Buffer.MaxDelay` starts one instance-local delivery timer after
+acquisition. `OpenManaged` separately starts one maintenance timer only after
+acquisition and lifecycle initialization succeed. Scheduled and explicit calls share lifecycle admission and the same
 single-flight maintenance path. A scheduled pass begins after one interval;
 the next delay begins after it completes. No ticks accumulate during a pass.
 The worker retries nonterminal errors at the next interval and stops after

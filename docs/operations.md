@@ -14,14 +14,14 @@ acquiring the active file.
 | Method | Contract |
 | --- | --- |
 | `Write(p)` | With zero buffer capacity, returns the file API's accepted prefix. With buffering, complete `Write` units are copied into sink-owned bounded memory and acknowledged before file delivery; an oversized unit bypasses the buffer and returns the file API count. Record mode attempts verified rollback of a partial unit. No mode replays accepted file bytes. |
-| `Flush()` | Candidate E07 API. Delivers pending buffered units to the active file but does not call `Sync`. In direct mode it performs no file write, while still applying lifecycle and terminal-health checks. |
+| `Flush()` | Candidate E07 API. Delivers pending buffered units to the active file without separately synchronizing the active file. If delivery triggers automatic rotation, the outgoing segment is synchronized as part of that rotation. In direct mode it performs no file write, while still applying lifecycle and terminal-health checks. |
 | `Sync()` | Delivers pending buffered units first, then requests active-file synchronization. It does not sync directory metadata. |
-| `Rotate()` | Delivers pending buffered units first. A delivery failure aborts rotation. Otherwise it syncs and publishes a nonempty active segment using no-replace publication, then acquires a replacement. Empty rotation is a no-op. It does not run maintenance. |
+| `Rotate()` | Delivers pending buffered units first. Delivery may itself rotate one or more completed units before a later delivery error; such an error prevents only this explicit rotation from starting. Otherwise it syncs and publishes a nonempty active segment using no-replace publication, then acquires a replacement. Empty rotation is a no-op. It does not run maintenance. |
 | `Maintain()` | Synchronously recovers recognized interrupted gzip states, compresses eligible members of the finite initial work set, validates final inventory, applies retention, and returns the final policy result. It is single-flight per sink. It does not flush active buffered units. |
 | `OpenManaged(config, interval)` | Acquires the same `*Sink` as `Open`, then schedules a synchronous `Maintain` after each fixed delay. The interval must be positive. The first pass starts after one interval; each later delay starts after the preceding scheduled pass completes. |
 | `MaintenanceDiagnostics()` | Returns a race-safe value snapshot of admitted failed maintenance executions. The saturating count, first error, and latest error persist across successful passes and `Close`. |
 | `DeliveryDiagnostics()` | Candidate E07 API. Returns a race-safe saturating count and first/latest errors for failed buffered delivery attempts. It remains available after `Close`; the count is not a lost-byte or lost-record count. |
-| `Close()` | Stops admission, stops and joins enabled workers, drains admitted operations, attempts final buffered delivery when configured, closes the active handle once, and returns the same cached result. In buffered mode the result joins final delivery and cleanup errors; pending bytes that still fail delivery are discarded when ownership ends. It does not sync or maintain. |
+| `Close()` | Stops admission, stops and joins enabled workers, drains admitted operations, attempts final buffered delivery when configured, closes the active handle once, and returns the same cached result. In buffered mode the result joins final delivery and cleanup errors; pending bytes that still fail delivery are discarded when ownership ends. It does not separately synchronize the active file or maintain. Final delivery that triggers automatic rotation synchronizes the outgoing segment as part of that rotation. |
 
 The E07 APIs in this table are implementation candidates on the feature branch;
 they are not present in the published v0.2.0 module. The release version remains
@@ -150,7 +150,9 @@ even if an earlier operation failed. A shutdown maintenance pass is never
 implicit and must occur before `Close` if the caller's policy requires it.
 
 `Write` acceptance means the file API accepted those bytes. `Sync` requests
-file synchronization. `Close` releases resources. Process-interruption
+file synchronization. Automatic rotation synchronizes the outgoing segment as
+part of its publication transaction. `Close` releases resources and does not
+separately synchronize the active file. Process-interruption
 recovery handles documented persisted namespace states while the OS remains
 running. These guarantees do not establish end-to-end or power-loss
 durability. See [storage and recovery](storage-recovery.md).

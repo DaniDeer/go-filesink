@@ -361,8 +361,10 @@ func (s *Sink) syncAdmitted() error {
 // before closing and joins delivery and cleanup errors in its cached result;
 // pending bytes that still cannot be delivered are discarded. In direct mode
 // the result remains the active-handle cleanup result. Close does not sync or
-// run maintenance. After Close, operations other than Close return an error
-// matching fs.ErrClosed.
+// run maintenance or separately call Sync. Final delivery that triggers
+// automatic rotation synchronizes the outgoing segment as part of that
+// rotation. After Close, operations other than Close return an error matching
+// fs.ErrClosed.
 func (s *Sink) Close() error {
 	s.lifeMu.Lock()
 	switch s.lifecycle {

@@ -71,8 +71,10 @@ quota 4 CPUs, memory limit 32 GiB, `GOMAXPROCS=1` or `2`, Nix 2.34.0, Go
 (`flake.lock` SHA-256
 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`).
 Benchmark fixtures used isolated `testing.TempDir` directories on the Cloud
-container's OverlayFS. Runs were not race-instrumented and did not call Sync,
-no measurement is a synchronization completion latency because these benchmarks do not call `Sync`. Each matrix point used five
+container's OverlayFS. Runs were not race-instrumented and did not explicitly
+call `Sink.Sync`; the automatic-rotation benchmark includes each rotation's
+internal synchronization of the outgoing segment. No measurement is a
+synchronization completion latency. Each matrix point used five
 1,000-operation repetitions. Go's `ns/op` is a run average, not an
 individual-write percentile. Ranges are across repetitions, not confidence
 intervals. The shared guest caused outliers, especially with two runnable
@@ -180,7 +182,7 @@ mode adds none. Worker exit and Linux fixture-descriptor cleanup were tested
 over repeated cycles, but process RSS, CPU time, and native handle counts on
 Windows/macOS were not independently measured here.
 
-These microbenchmarks omit Sync, compression/retention service capacity,
+These microbenchmarks omit explicit `Sink.Sync` calls, compression/retention service capacity,
 multi-sink contention, end-to-end slog error reporting, and storage-device
 flush costs. They do not set a consumer latency target. They support retaining
 the small optional feature for its delivery and segment-integrity semantics,

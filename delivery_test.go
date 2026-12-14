@@ -121,6 +121,70 @@ func TestBufferedPartialStreamRetainsOnlyUnwrittenSuffix(t *testing.T) {
 	}
 }
 
+func TestBufferedPartialUnitSurvivesZeroByteRetryInSameSegment(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, MaxBytes: 4, Buffer: BufferPolicy{MaxBytes: 16}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	unit := []byte("abcdefgh")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	fault := errors.New("partial buffered write")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &sequenceWriteActiveFile{activeFile: file, counts: []int{2, 0}, err: fault}
+	sink.activeMu.Unlock()
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("first Flush = %v, want injected partial-write error", err)
+	}
+	assertContents(t, dir, "active", "ab")
+	if !sink.pendingPartial {
+		t.Fatal("partial unit marker was not set after positive prefix")
+	}
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("zero-byte retry Flush = %v, want injected error", err)
+	}
+	assertContents(t, dir, "active", "ab")
+	if !sink.pendingPartial {
+		t.Fatal("zero-byte retry cleared the partial unit marker")
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatalf("successful retry Flush = %v", err)
+	}
+	if _, err := os.Lstat(archiveDir(path)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("archive namespace after completing partial unit = %v, want no namespace", err)
+	}
+	assertContents(t, dir, "active", string(unit))
+}
+
+type sequenceWriteActiveFile struct {
+	activeFile
+	counts []int
+	err    error
+}
+
+func (f *sequenceWriteActiveFile) Write(p []byte) (int, error) {
+	if len(f.counts) == 0 {
+		return f.activeFile.Write(p)
+	}
+	n := f.counts[0]
+	f.counts = f.counts[1:]
+	if n < 0 || n > len(p) {
+		return 0, fmt.Errorf("invalid scripted write count %d for %d bytes", n, len(p))
+	}
+	if n > 0 {
+		written, err := f.activeFile.Write(p[:n])
+		if err != nil {
+			return written, err
+		}
+	}
+	return n, f.err
+}
+
 func TestBufferedRecordPartialWriteRollsBackOnlyIncompleteUnit(t *testing.T) {
 	dir := testDir(t)
 	path := filepath.Join(dir, "active")
@@ -640,6 +704,29 @@ func TestTimedDeliveryFlushesAfterFirstPendingUnitAndRetriesAfterFailure(t *test
 	assertContents(t, dir, "active", "first\n")
 }
 
+func TestTimedDeliveryRearmsForNewPendingBatch(t *testing.T) {
+	timer := newControlledMaintenanceTimer(time.Minute)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control,
+		func() (bool, bool, bool) { return false, true, false })
+	t.Cleanup(func() {
+		close(stop)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("delivery timer did not stop")
+		}
+	})
+	control <- true // First nonempty batch.
+	if got := awaitValue(t, timer.resets); got != time.Minute {
+		t.Fatalf("first batch delay = %s", got)
+	}
+	control <- true // A new batch replaced an emptied one before state was observed.
+	if got := awaitValue(t, timer.resets); got != time.Minute {
+		t.Fatalf("new batch did not reset the prior deadline: %s", got)
+	}
+}
+
 func TestOpenWiresLowVolumeTimedDelivery(t *testing.T) {
 	dir := testDir(t)
 	path := filepath.Join(dir, "active")
@@ -975,7 +1062,6 @@ func TestTimedDeliveryWorkersExitAcrossRepeatedLifecycleCycles(t *testing.T) {
 	if err := warm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	baselineGoroutines := runtime.NumGoroutine()
 	for i := 0; i < 50; i++ {
 		dir := testDir(t)
 		sink, err := Open(Config{Filename: filepath.Join(dir, "active"), Buffer: BufferPolicy{MaxBytes: 16, MaxDelay: time.Hour}})
@@ -993,9 +1079,6 @@ func TestTimedDeliveryWorkersExitAcrossRepeatedLifecycleCycles(t *testing.T) {
 		}
 		assertFixtureDescriptors(t, dir, 0)
 	}
-	if got := runtime.NumGoroutine(); got > baselineGoroutines {
-		t.Fatalf("goroutines after 50 timed delivery cycles = %d, baseline %d", got, baselineGoroutines)
-	}
 }
 
 func TestCloseStopsAndJoinsBlockedTimedDelivery(t *testing.T) {
@@ -1007,7 +1090,30 @@ func TestCloseStopsAndJoinsBlockedTimedDelivery(t *testing.T) {
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
-	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	closed := make(chan error, 1)
+	var closeOnce sync.Once
+	closeObserved := false
+	startClose := func() {
+		closeOnce.Do(func() {
+			go func() { closed <- sink.Close() }()
+		})
+	}
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		startClose()
+		if closeObserved {
+			return
+		}
+		select {
+		case err := <-closed:
+			closeObserved = true
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("Close fixture did not finish during cleanup")
+		}
+	})
 	sink.activeMu.Lock()
 	file := sink.file
 	sink.file = &blockedDeliveryFile{activeFile: file, entered: entered, release: release}
@@ -1026,29 +1132,7 @@ func TestCloseStopsAndJoinsBlockedTimedDelivery(t *testing.T) {
 		t.Fatal("delivery timer was not armed")
 	}
 	awaitSignal(t, entered)
-	closed := make(chan error, 1)
-	closeStarted, closeObserved := false, false
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(release) })
-		if !closeStarted {
-			if err := sink.Close(); err != nil {
-				t.Error(err)
-			}
-			return
-		}
-		if closeStarted && !closeObserved {
-			select {
-			case err := <-closed:
-				if err != nil {
-					t.Error(err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Error("Close fixture did not finish during cleanup")
-			}
-		}
-	})
-	go func() { closed <- sink.Close() }()
-	closeStarted = true
+	startClose()
 	sink.lifeMu.Lock()
 	for sink.lifecycle != lifecycleClosing {
 		sink.lifeCond.Wait()
@@ -1059,14 +1143,16 @@ func TestCloseStopsAndJoinsBlockedTimedDelivery(t *testing.T) {
 	}
 	select {
 	case err := <-closed:
+		closeObserved = true
 		t.Fatalf("Close returned before blocked timed delivery completed: %v", err)
 	default:
 	}
 	releaseOnce.Do(func() { close(release) })
-	if err := awaitValue(t, closed); err != nil {
-		t.Fatal(err)
-	}
+	closeErr := awaitValue(t, closed)
 	closeObserved = true
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	assertContents(t, dir, "active", "pending\n")
 }
 

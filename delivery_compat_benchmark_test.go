@@ -139,6 +139,9 @@ func compatBenchmarkPath(b *testing.B, record []byte, external, ackOnly bool) {
 		b.StopTimer()
 	}
 	if buffer != nil {
+		if !ackOnly {
+			b.StartTimer()
+		}
 		benchmarkOK(b, buffer.Flush())
 	}
 	if !ackOnly {

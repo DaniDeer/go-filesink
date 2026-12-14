@@ -72,7 +72,9 @@ behavior. `WriteModeRecord` adds verified in-process rollback for a partial
 `Write` unit. A positive `Buffer.MaxBytes` enables bounded native
 segment-aware delivery; `Buffer.MaxDelay` optionally adds one instance-local
 delivery timer, independent of managed maintenance. `Flush` delivers pending
-memory to the file API without synchronization; `Sync` flushes first,
+memory to the file API without a separate synchronization request; if delivery
+triggers automatic rotation, the outgoing segment is synchronized as part of
+that rotation. `Sync` flushes first,
 `Rotate` flushes before changing segments, `Maintain` does not flush, and
 buffered `Close` attempts final delivery before releasing the handle. These
 additive APIs are candidates on this feature branch and are not part of
@@ -100,14 +102,14 @@ positive. Direct mode adds no delivery scheduling resource.
 
 ## Record integrity decision
 
-| Alternative | Disposition | Reason |
+| Record-mode option | Disposition | Reason |
 | --- | --- | --- |
-| A. Accepted-prefix stream semantics | Retained as the zero-value mode. | Preserves `io.Writer` compatibility and existing v0.2.0 behavior. |
-| B. Bounded completion retries | Rejected. | A retry can fail again, may block, and must account for already accepted bytes; a partial record is not automatically replayed. |
-| C. Controlled rollback | Selected for opt-in record mode. | The sink can verify the active identity and exact pre-write size, then truncate only its newly appended prefix and verify restoration. |
-| D. Fail-stop | Selected when proof fails. | If identity, resulting size, or rollback cannot be established, the sink uses `ErrFailed` and rejects later operations. |
-| E. Retain the unwritten suffix | Used only while buffered data remains owned. | The buffer keeps the unresolved suffix for ordered explicit/timed retry; it is discarded with an observable error if final Close delivery fails. |
-| F. Hybrid | Selected overall. | Direct mode remains stream-compatible; optional record mode rolls back when provable and otherwise fails closed; buffering retains only pending bytes and never replays accepted file bytes. |
+| Accepted-prefix stream semantics | Retained as the zero-value mode. | Preserves `io.Writer` compatibility and existing v0.2.0 behavior. |
+| Bounded completion retries | Rejected. | A retry can fail again, may block, and must account for already accepted bytes; a partial record is not automatically replayed. |
+| Controlled rollback | Selected for opt-in record mode. | The sink can verify the active identity and exact pre-write size, then truncate only its newly appended prefix and verify restoration. |
+| Fail-stop | Selected when proof fails. | If identity, resulting size, or rollback cannot be established, the sink uses `ErrFailed` and rejects later operations. |
+| Retain the unwritten suffix | Used only while buffered data remains owned. | The buffer keeps the unresolved suffix for ordered explicit/timed retry; it is discarded with an observable error if final Close delivery fails. |
+| Hybrid | Selected overall. | Direct mode remains stream-compatible; optional record mode rolls back when provable and otherwise fails closed; buffering retains only pending bytes and never replays accepted file bytes. |
 
 Stream accepted-prefix behavior remains the zero-value default for
 compatibility. Blind suffix retries and bounded completion retries were not
@@ -177,7 +179,9 @@ flowchart TD
   Closed -. "explicit new acquisition" .-> Open
 ```
 
-*Close releases resources. It does not implicitly synchronize or maintain.*
+*Close releases resources. It does not separately synchronize the active file
+or implicitly maintain; a rotation triggered by final buffered delivery
+synchronizes the outgoing segment as part of that rotation.*
 
 Policy and I/O causes remain distinguishable from terminal `ErrFailed` health.
 Maintenance preserves ambiguous archive evidence, and logical retention limits
@@ -185,8 +189,10 @@ are not a physical disk quota.
 
 ## Qualification scope
 
-Alternative C is accepted for standalone use within the evidence in
-[qualification](qualification.md). Cross-process coordination, hostile
+The Alternative C synchronization architecture is accepted for standalone use
+within the evidence in [qualification](qualification.md). This refers to the
+qualified concurrency design, not the record-mode rollback option above.
+Cross-process coordination, hostile
 directory mutation, arbitrary network filesystems, unbounded latency,
 continuous quotas, and power-loss durability are outside that qualification.
 The separate [go-logx integration draft](integration/go-logx.md) remains at

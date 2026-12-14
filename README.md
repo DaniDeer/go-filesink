@@ -101,14 +101,14 @@ contracts on the feature branch's [usage](docs/usage.md) and
   cross-process coordination are outside the contract.
 - Rotation and gzip publication require same-filesystem no-replace hard-link
   support. Unsupported operations fail safely.
-- Manual `Open` creates no maintenance worker and leaves maintenance
-  scheduling and errors to the caller. `OpenManaged` owns one maintenance
-  worker per sink. An optional candidate `Buffer.MaxDelay` adds a separate
-  delivery timer. Neither mode performs implicit initial or shutdown
-  maintenance.
+- Manual `Open` leaves maintenance scheduling and errors to the caller.
+  `OpenManaged` owns one maintenance worker per sink. An optional candidate
+  `Buffer.MaxDelay` adds a separate delivery timer. `Close` stops and joins
+  enabled sink-owned workers, including timed delivery workers. Neither mode
+  performs implicit initial or shutdown maintenance.
 - With manual `Open`, stop and join every caller-owned maintenance scheduler
-  before calling `Close`. `Close` only stops the worker created by
-  `OpenManaged`.
+  before calling `Close`. `Close` stops and joins sink-owned workers enabled
+  by the configuration, but cannot stop caller-owned schedulers.
 - Retention limits apply to completed archives at the final maintenance
   assessment. They are not a physical storage quota; allow room for raw and
   staged gzip data.

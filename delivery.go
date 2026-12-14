@@ -54,7 +54,11 @@ func runDeliveryTimer(
 		case <-stop:
 			return
 		case pending := <-control:
-			if pending && !active {
+			if pending {
+				// A true notification is emitted only when a new batch becomes
+				// nonempty. It must rearm even if an earlier batch's timer is
+				// active: an intervening empty notification may have been
+				// coalesced away before this one arrived.
 				timer.reset(delay)
 				active = true
 			} else if !pending && active {
@@ -110,11 +114,11 @@ func (s *Sink) runTimedDelivery() (pending, admitted, terminal bool) {
 	s.activeMu.Lock()
 	err := s.flushBufferLocked()
 	pending = len(s.buffer) != 0
-	s.activeMu.Unlock()
 	if err != nil {
 		s.recordDeliveryFailure(err)
 		terminal = errors.Is(err, ErrFailed)
 	}
+	s.activeMu.Unlock()
 	s.release(false)
 	return pending, true, terminal
 }
@@ -186,7 +190,9 @@ func (s *Sink) appendBufferedUnit(p []byte) {
 }
 
 // Flush synchronously delivers pending buffered units to the active file. It
-// does not call Sync. It is a no-op in direct mode.
+// does not separately call Sync on the active file, though delivery that
+// triggers automatic rotation synchronizes the outgoing segment as part of
+// that rotation. It is a no-op in direct mode.
 func (s *Sink) Flush() error {
 	if err := s.admit("flush", false); err != nil {
 		return err
@@ -343,7 +349,10 @@ func (s *Sink) writeBufferedBatchLocked(end int) error {
 		s.consumeBufferedPrefix(complete, false)
 		return pathError("flush", s.path, writeErr)
 	}
-	partial := n > 0 && !s.isBoundary(n)
+	partial := s.pendingPartial
+	if n > 0 {
+		partial = !s.isBoundary(n)
+	}
 	s.consumeBufferedPrefix(n, partial)
 	return pathError("flush", s.path, writeErr)
 }

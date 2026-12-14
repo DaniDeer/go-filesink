@@ -27,7 +27,9 @@ func filesystemRotation() rotationOps {
 // Rotate delivers pending buffered units, if any, then publishes a nonempty
 // active file as a raw archive and creates an empty active file. On success the
 // archived bytes are no longer writable through the sink. An empty active file
-// is left in place. A delivery failure leaves the rotation unstarted.
+// is left in place. Delivery may itself perform one or more automatic
+// rotations before a later delivery error is returned; that error prevents
+// only this explicit rotation from starting.
 func (s *Sink) Rotate() error {
 	if err := s.admit("rotate", false); err != nil {
 		return err
