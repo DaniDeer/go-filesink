@@ -14,28 +14,31 @@ import (
 // their archive identities are reserved. Its zero value is closed.
 // A Sink must not be copied after first use.
 type Sink struct {
-	activeMu     sync.Mutex
-	storeMu      sync.Mutex
-	lifeMu       sync.Mutex
-	lifeCond     *sync.Cond
-	lifecycle    lifecycleState
-	inFlight     int
-	maintaining  bool
-	closeDone    chan struct{}
-	file         activeFile
-	path         string
-	size         int64
-	activeID     fs.FileInfo
-	storeReady   bool
-	archiveRoot  fs.FileInfo
-	markerID     fs.FileInfo
-	lastSequence uint64
-	reservations map[string]*archiveReservation
-	maxBytes     int64
-	retention    RetentionPolicy
-	gzip         bool
-	failure      error
-	closeErr     error
+	activeMu               sync.Mutex
+	storeMu                sync.Mutex
+	lifeMu                 sync.Mutex
+	lifeCond               *sync.Cond
+	lifecycle              lifecycleState
+	inFlight               int
+	maintaining            bool
+	closeDone              chan struct{}
+	maintenanceStop        chan struct{}
+	maintenanceDone        chan struct{}
+	maintenanceDiagnostics MaintenanceDiagnostics
+	file                   activeFile
+	path                   string
+	size                   int64
+	activeID               fs.FileInfo
+	storeReady             bool
+	archiveRoot            fs.FileInfo
+	markerID               fs.FileInfo
+	lastSequence           uint64
+	reservations           map[string]*archiveReservation
+	maxBytes               int64
+	retention              RetentionPolicy
+	gzip                   bool
+	failure                error
+	closeErr               error
 }
 
 type lifecycleState uint8
@@ -48,7 +51,8 @@ const (
 
 // Open validates the archive store and recovers recognized interrupted
 // rotations before acquiring a regular file for append, creating it
-// exclusively if absent. It returns a nil sink on error.
+// exclusively if absent. It returns a nil sink on error and does not start a
+// maintenance worker.
 // The parent must exist. The caller must control directory mutation and be the
 // file's only writer across all path aliases. On Windows, new files inherit the
 // directory's ACL and the path must resolve through a drive-letter volume.
@@ -180,9 +184,10 @@ func (s *Sink) syncAdmitted() error {
 	return nil
 }
 
-// Close releases the active file once and returns the same result on subsequent
-// calls. It does not sync or run maintenance. After Close, operations other than
-// Close return an error matching fs.ErrClosed.
+// Close stops and joins any managed maintenance worker, waits for admitted
+// operations, releases the active file once, and returns the same result on
+// subsequent calls. It does not sync or run maintenance. After Close,
+// operations other than Close return an error matching fs.ErrClosed.
 func (s *Sink) Close() error {
 	s.lifeMu.Lock()
 	switch s.lifecycle {
@@ -202,6 +207,13 @@ func (s *Sink) Close() error {
 		s.lifecycle = lifecycleClosing
 		s.lifeCond.Broadcast()
 	}
+	stop, done := s.maintenanceStop, s.maintenanceDone
+	s.lifeMu.Unlock()
+	if stop != nil {
+		close(stop)
+		<-done
+	}
+	s.lifeMu.Lock()
 	for s.inFlight != 0 {
 		s.lifeCond.Wait()
 	}
