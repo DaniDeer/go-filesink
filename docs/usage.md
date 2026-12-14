@@ -2,8 +2,6 @@
 
 ## Install
 
-The v0.1.0 release is not published yet. After its tag exists:
-
 ```sh
 go get github.com/DaniDeer/go-filesink@v0.1.0
 ```

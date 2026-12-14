@@ -11,8 +11,7 @@ the Go standard library.
 
 ## Install
 
-The v0.1.0 release is being prepared and has not been published. After the
-release tag exists, install it with:
+Install the published v0.1.0 release with:
 
 ```sh
 go get github.com/DaniDeer/go-filesink@v0.1.0
