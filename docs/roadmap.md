@@ -1,25 +1,32 @@
 # Roadmap and current status
 
-Standalone Alternative C completed C0–C6 and was accepted by the owner on
-2026-12-13 within the [qualification scope](qualification.md). The current
-main revision has passed all five hosted checks. No release tag exists.
+## Standalone release
+
+go-filesink v0.1.0 is published and qualified for standalone use within the
+scope in the [qualification record](qualification.md). The release tag points
+to commit `2952a873c7ac999bd4e395ba689e0928c551303b`, tree
+`5794587d9096b43695637c0796fc34811b6cf0e7`. Final hosted qualification and
+Pages deployment passed in [workflow 49272076851](https://github.com/DaniDeer/go-filesink/actions/runs/49272076851).
+See the [release record](release.md) for post-publication verification.
 
 ## GFS-E04: go-logx integration design
 
-The design is at owner review. Integration decisions remain outstanding.
-The pinned go-logx `QUALITY.md` is the authoritative source for LF01–LF10;
-the design maps findings without duplicating them. The integration draft is
-kept in [`integration/go-logx.md`](integration/go-logx.md) and is not part of
-the standalone user navigation.
+The design is at owner review. Integration decisions remain outstanding. The
+pinned go-logx `QUALITY.md` is authoritative for LF01–LF10; the draft maps
+those requirements without duplicating them in
+[`integration/go-logx.md`](integration/go-logx.md). The standalone API has no
+identified gap that blocks integration. The consumer must own maintenance
+scheduling, buffering, error observation, and shutdown policy.
 
 ## GFS-11: integration implementation
 
-Not started. It remains separate from this standalone library's v0.1.0
-release readiness. No go-logx or hyperv-connect files are changed here.
+Not started. Proceed after the E04 owner decisions. It does not require new
+standalone library features as a prerequisite. go-filesink does not modify
+go-logx or hyperv-connect.
 
-## Release status
+## Deferred research
 
-The library is technically accepted for standalone use. Release notes and
-the final public documentation build are being prepared. Release publication
-requires separate explicit owner approval. See
-[release readiness](release.md).
+Large archive inventories can increase maintenance validation cost. Future
+profiling and any further workload qualification should use real consumer
+requirements; no latency, fairness, convergence, or physical storage-quota
+guarantee is implied. See the [performance characterization](performance.md).
