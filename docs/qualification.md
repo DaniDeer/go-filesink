@@ -161,3 +161,37 @@ platforms.
 Standalone Alternative C is accepted within this scope. The open
 [go-logx integration design](integration/go-logx.md) and its consumer
 decisions are separate. Release preparation is in [release readiness](release.md).
+
+## GFS-E05.2 managed maintenance
+
+The design adds `OpenManaged(config, interval)` over the existing `*Sink` and
+a bounded `MaintenanceDiagnostics` snapshot. Manual `Open` remains worker-free.
+The managed worker is periodic-only, fixed-delay, and instance-local; it does
+not run an initial or final pass, react to rotations, or use a global
+scheduler. These results apply to the implementation at code commit
+[`fc83622235d92502d10f9cd4560944a6a0693b97`](https://github.com/DaniDeer/go-filesink/commit/fc83622235d92502d10f9cd4560944a6a0693b97),
+tree `682e35bfda693af1bd64969cb22225f9e02b1d3e`; documentation-only updates
+followed it on the feature branch.
+
+| Check | Local evidence | Result |
+| --- | --- | --- |
+| Focused managed lifecycle and C4 streaming/Close regressions | Focused `go test -race` selection in the qualified mounted Nix runtime | PASS; 100 repetitions |
+| Complete race-enabled regression suite | `./scripts/verify-tests.sh` through `./scripts/verify-all.sh`; three full repetitions | PASS; 90.4% statement coverage |
+| Go 1.26.2 compatibility | `GOTOOLCHAIN=local CGO_ENABLED=1 ./scripts/verify-native.sh` using the official Go 1.26.2 archive with its published SHA-256 verified | PASS on Linux AMD64 |
+| Worker resource stability | Fifty managed Open/Close cycles each waited for worker completion; goroutine count and existing descriptor lifecycle checks remained stable | PASS for tested cycles |
+| Managed acquisition/close cost | `BenchmarkManagedOpenCloseOverhead`, five runs of 100 iterations, Go 1.26.12, Linux AMD64, Nix 2.34.0, four-CPU quota; manual median 25.215 µs/op, managed median 26.836 µs/op. Managed cases used 46 vs 39 allocations/op and about 550 additional bytes/op. | Measured descriptive startup/join cost only; not a steady-state or statistical claim |
+| Bounded-storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was skipped because this runtime did not provide a separately verified disposable bounded filesystem. Existing C5 bounded-storage evidence is unchanged. | NOT RUN for this milestone |
+| Documentation | Markdown lint, local links, strict clean Zensical build, Mermaid runtime staging | PASS on the final documentation content |
+| Vulnerability analysis | `verify-security.sh` could not fetch `https://vuln.go.dev/index/modules.json.gz`; the configured proxy timed out. TLS verification remained enabled. | BLOCKED; no new vulnerability result is claimed |
+| Hosted acceptance | Minimum-Go and native Linux ARM64, Windows AMD64, macOS ARM64, canonical quality, and Pages status | PENDING on the submitted PR head |
+
+The six canonical gates did not all complete locally: infrastructure,
+formatting, static analysis, tests/coverage, and documentation passed;
+security was blocked by the vulnerability feed proxy timeout. The Nix
+environment was Nix 2.34.0 / Go 1.26.12 on Linux AMD64, kernel 6.18.64,
+overlayfs, 4 CPUs, and a 4-CPU / 32-GiB cgroup limit. `flake.lock` remains at
+SHA-256
+`87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
+The canonical release coverage target of 90% is met locally. This qualification
+does not alter the historical v0.1.0 or C0–C6 evidence above; managed
+maintenance remains subject to hosted checks and owner review.
