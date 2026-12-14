@@ -56,11 +56,14 @@ fairness, latency, hard-quota, or power-loss target is claimed.
 ## E07 delivery and integrity characterization
 
 The E07 campaign compared published v0.2.0 at commit
-`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d` with the candidate delivery code
-on the `64352d715c9263d8c2a4ec809e26070e5b36d5b8` baseline. The same
-`delivery_compat_benchmark_test.go` was run in both checkouts. Candidate-only
-benchmarks separately covered record mode, native buffered acknowledgment and
-completion, JSON logging, and automatic rotation.
+`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d` with the candidate implementation
+working tree based on `64352d715c9263d8c2a4ec809e26070e5b36d5b8`. The
+candidate tree hash was not captured before those runs, so these measurements
+are descriptive evidence for that working tree, not a revision-exact result
+for the final submitted commit. The same `delivery_compat_benchmark_test.go`
+was run in both checkouts. Candidate-only benchmarks separately covered record
+mode, native buffered acknowledgment and completion, JSON logging, and
+automatic rotation.
 
 Environment: Linux AMD64, kernel `6.18.64`, AMD EPYC 9V45 host CPU, cgroup
 quota 4 CPUs, memory limit 32 GiB, `GOMAXPROCS=1` or `2`, Nix 2.34.0, Go

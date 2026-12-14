@@ -249,7 +249,7 @@ keyed literals; external unkeyed `Config` literals require updating.
 | Actual bounded-storage exhaustion | The isolated rootless container's private 64 MiB tmpfs was verified before running the opt-in test. Record mode observed native ENOSPC after the file API accepted a positive 528,359-byte prefix, verified rollback to the exact pre-write bytes, and then succeeded after releasing only test-owned fillers. Existing append and gzip-stage exhaustion subtests also passed. | Local Linux PASS. The rotation inode-exhaustion subtest skipped because this tmpfs has 4,363,247 inodes and no restrictive inode limit. |
 | Comparative performance | Five 1,000-operation repetitions at GOMAXPROCS 1 and 2, using the same compatibility harness at v0.2.0 and candidate revisions. Complete-buffer paths include final Flush; acknowledgment-only paths stop before it. Exact revisions, tables, limitations, and methodology are in [performance](performance.md); raw logs and checksums remain private. | Measured, descriptive only; no universal speedup or latency threshold. |
 | Focused race regressions | `go test -race -count=100` over the record-mode, buffer, delivery timer, flush, and related lifecycle tests in the qualified mounted Nix runtime. | PASS; 100 repetitions. |
-| Complete race suite and coverage | `./scripts/verify-tests.sh` as part of the canonical run, three complete race-enabled repetitions. | PASS; 90.0% statement coverage. |
+| Complete race suite and coverage | `./scripts/verify-tests.sh` as part of the canonical run, three complete race-enabled repetitions. | PASS; 90.6% statement coverage. |
 | Go 1.26.2 compatibility | Downloaded the official Linux AMD64 Go 1.26.2 archive over verified TLS; SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` matched the official download metadata. `./scripts/verify-native.sh` ran with GOTOOLCHAIN=local. | PASS on Linux AMD64: dependency verification, build, vet, and three race-enabled suite repetitions. |
 | Canonical six-gate validation | Locked Nix 2.34.0 / Go 1.26.12 on the actual mounted implementation checkout; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`. | PASS: infrastructure, formatting, static analysis (0 lint findings), race tests/coverage, security (no vulnerabilities found), and documentation lint/links/strict Zensical build. The opt-in `TestBoundedStorageExhaustion` was skipped in this command because its explicit private tmpfs acknowledgement was not set. |
 | Hosted native checks | PR validation has not run on the final candidate head yet. | PENDING: canonical Linux AMD64, Go 1.26.2 compatibility, native Linux ARM64, Windows AMD64, and macOS ARM64. |
@@ -260,13 +260,15 @@ successful full run forwarded session proxy variables while using the
 read-only `/run/cloud-ca-bundle.crt` trust path with TLS verification enabled.
 The initial hosted Windows run on the first E07 candidate commit exposed that
 Windows append handles do not grant the access right used by `os.File.Truncate`;
-record rollback therefore failed with native access denied. The correction
-opens a second non-append handle, verifies that it identifies the owned active
-file, then truncates through it and preserves handle-close errors. Windows tests
-also now verify native sharing behavior where an open append handle prevents
-replacement of the active path. The corrected final head requires a fresh
-hosted Windows run; the first failed result remains historical evidence and is
-not counted as acceptance.
+record rollback therefore failed with native access denied. The second run
+confirmed that the test wrapper also needed to forward truncation and that a
+sharing-failure fixture must close its sink before `TempDir` cleanup. The
+correction opens a second non-append handle, verifies that it identifies the
+owned active file, then truncates through it and preserves handle-close errors.
+Windows tests also verify native sharing behavior where an open append handle
+prevents replacement of the active path. The corrected final head requires a
+fresh hosted Windows run; the first two failed results remain historical
+evidence and are not counted as acceptance.
 The feature branch does not establish Windows or macOS execution, a bounded
 delivery deadline, buffer persistence across process termination, record-level
 crash atomicity, power-loss durability, or a byte-level bound on arbitrary

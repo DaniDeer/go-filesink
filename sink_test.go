@@ -216,6 +216,9 @@ func TestRecordModeRejectsReplacementBeforeWriting(t *testing.T) {
 			t.Fatalf("Write after Windows denied replacement = (%d, %v)", n, writeErr)
 		}
 		assertContents(t, dir, "active", string(unit))
+		if err := sink.Close(); err != nil {
+			t.Fatalf("Close after Windows denied replacement = %v", err)
+		}
 		return
 	}
 	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {

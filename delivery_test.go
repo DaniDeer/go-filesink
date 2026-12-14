@@ -1116,6 +1116,14 @@ func (f *replacePathAfterPartialFile) Write(p []byte) (int, error) {
 	return n, f.err
 }
 
+func (f *replacePathAfterPartialFile) Truncate(size int64) error {
+	truncater, ok := f.activeFile.(activeFileTruncater)
+	if !ok {
+		return errors.New("underlying file cannot truncate")
+	}
+	return truncater.Truncate(size)
+}
+
 type notifyingActiveFile struct {
 	activeFile
 	writes chan string
