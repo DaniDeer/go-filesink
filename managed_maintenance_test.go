@@ -122,6 +122,10 @@ func ExampleOpenManaged() {
 	if err != nil {
 		panic(err)
 	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		panic(err)
+	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
 			panic(err)
