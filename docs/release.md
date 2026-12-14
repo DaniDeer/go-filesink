@@ -1,90 +1,126 @@
-# v0.1.0 release preparation
+# v0.1.0 release readiness
 
-**Status: not published. Release publication requires separate explicit owner
-approval.** This is a standalone Go module release; unresolved go-logx
-integration decisions remain a separate readiness item, not an implicit
-standalone API dependency.
+**Publication is pending separate explicit owner approval.** This is a
+standalone Go module release. The unresolved go-logx integration design is
+separate and does not block the standalone release.
 
-## Checklist
+## Readiness checklist
 
-- [x] MIT license is present with the approved copyright notice.
-- [x] Module identity is `github.com/DaniDeer/go-filesink`; package is
-  `filesink`.
-- [x] `go.mod` declares Go 1.26.2; hosted compatibility validation passed.
-- [x] Production dependency policy is standard-library-only.
-- [x] Standalone Alternative C was accepted within the
-  [qualification scope](qualification.md).
-- [x] Hosted native correctness jobs cover Linux ARM64, Windows AMD64, and
-  macOS ARM64; canonical Linux AMD64 validation passed.
-- [x] Operating assumptions, error behavior, durability limits and C6
-  performance limitations are documented.
-- [x] Final documentation consolidation and strict Zensical build pass on the
-  release candidate.
-- [ ] GitHub Pages settings and deployment are verified, if the owner chooses
-  to make the site a release prerequisite.
-- [x] Re-run the canonical security gate against the current vulnerability
-  database and classify any reachable, imported-package, module-only or feed
-  errors in the candidate record.
-- [ ] Prepare final release notes and verify the exact main commit and all
-  five hosted checks.
-- [ ] Obtain separate owner approval before creating a tag or publishing.
+- [x] MIT license, module path, package name, and Go 1.26.2 minimum verified.
+- [x] Production module has no third-party Go dependencies.
+- [x] Standalone Alternative C qualification, platform assumptions, recovery
+  limits, and performance findings are documented.
+- [x] Main revision reviewed on 2026-12-14:
+  `69c7370a95e9061ce5764cb19b7eb7f70c1dbd6d`
+  (tree `f330663626acd9d475f7644eedb8e043ac196663`) passed the five required
+  hosted checks and GitHub Pages deployment in workflow
+  [49253536028](https://github.com/DaniDeer/go-filesink/actions/runs/49253536028).
+- [x] Zensical documentation is published at
+  [danideer.github.io/go-filesink](https://danideer.github.io/go-filesink/).
+- [x] The canonical security gate passed on that baseline.
+- [x] No open pull requests were present when this review began. This release
+  readiness update is prepared separately in a documentation-only PR.
+- [x] Release notes and post-publication verification steps are prepared below.
+- [ ] Merge the release-readiness documentation PR and verify its merged-main
+  checks and Pages deployment.
+- [ ] Obtain explicit owner approval before creating tag `v0.1.0` or publishing
+  a GitHub Release.
+- [ ] After publication, run the disposable-consumer, module proxy, and
+  pkg.go.dev checks below.
 
-The last merged-main check set passed in workflow
-[49107160614](https://github.com/DaniDeer/go-filesink/actions/runs/49107160614).
-On this consolidation candidate, `verify-security.sh` completed native Linux
-AMD64 and Windows AMD64 analyses against the pinned database updated
-2026-12-11. Both reported **No vulnerabilities found**. The earlier C6
-database-fetch timeout and `encoding/json` module advisory are historical
-results, not findings from this candidate scan.
+## Evidence and attribution
 
-## Owner-managed GitHub settings
+The main revision, tree, merged PRs, public repository metadata, lack of open
+pull requests at review start, and workflow results above were independently
+checked through Git and GitHub. Workflow 49253536028 completed the canonical
+quality gate, Go 1.26.2 compatibility, native Linux ARM64, Windows AMD64, and
+macOS ARM64 checks, then deployed Pages successfully. This supersedes the
+earlier report that its macOS job was cancelled.
 
-No repository settings are changed by this branch. Before public release, the
-owner can review this short checklist:
+GitHub independently reports `main` as the default branch, the public
+description, homepage, and repository topics are configured, and the
+`Protect main` ruleset is active. Alert enumeration through the current GitHub
+connection returned 403.
 
-- To enable Pages from a phone, open the repository in a mobile browser (use
-  **Desktop site** if the settings navigation is hidden). In **Settings →
-  Pages → Build and deployment**, set **Source** to **GitHub Actions**. No
-  repository variable is required. After this PR is merged, a push to `main`
-  builds and deploys the site only after documentation validation and all
-  native jobs pass. A manual run can be started from **Actions → CI → Run
-  workflow** by selecting `main`; only runs targeting `main` can deploy.
-  Feature branches do not deploy.
-- Protect `main` and require `Canonical Quality Gate`,
-  `Go 1.26.2 Compatibility (Linux AMD64)`, and the Linux ARM64, Windows AMD64,
-  and macOS ARM64 native jobs. Keep unattended merging disabled.
-- Review Dependabot alerts and private vulnerability reporting settings.
-- Add the GitHub project homepage and useful topics. Disable unused wiki or
-  project features only if the owner wants them off.
+## Repository setup evidence
 
-The repository audit observed no configured homepage or topics, no rulesets,
-and `allow_auto_merge=false`. Classic branch-protection and Pages settings
-were inaccessible to the available connection; Dependabot-alert and private
-vulnerability-reporting status was not verified. These remain owner checks.
+The owner confirms that the active `Protect main` ruleset has an empty bypass
+list, requires pull requests and all five status checks, requires up-to-date
+branches, and blocks force pushes and branch deletion. The owner also confirms
+private vulnerability reporting, dependency graph, Dependabot alerts and
+security updates, malware alerts, CodeQL Default Setup, Secret Protection, and
+Push protection are enabled; alert auto-dismissal, unattended merging, Copilot
+Autofix, agentic Autofix, and extra AI security scans are disabled. The owner
+reports zero open vulnerability and secret alerts. These account settings and
+alert counts were not independently enumerable through the current GitHub
+connection (the alert APIs returned 403); they are owner-confirmed, not
+independently inspected evidence.
 
-## Proposed release notes
+The owner confirms Dependabot and CodeQL were configured as approved; both
+update/security workflows ran successfully on the reviewed main revision.
 
-### Draft release notes: v0.1.0
+## GitHub Release notes
 
-`go-filesink` is a standard-library-only Go library for explicitly owned,
-rotating file output. It provides append byte accounting, manual and
-threshold-based rotation, explicit file synchronization, streaming gzip,
-retention, restart recovery for tested process-interruption states, and
-`io.Writer` compatibility including `slog.NewJSONHandler`.
+### go-filesink v0.1.0
 
-Maintenance is synchronous and caller-scheduled. `Close` releases resources
-but does not call `Sync` or `Maintain`. Retention is assessed after
-maintenance and is not a hard storage quota. Rotation and gzip publication
-require local filesystem identity and no-replace hard-link support. Sync and
-process-interruption recovery do not promise power-loss durability. See the
-documentation for supported conditions and performance limitations.
+`go-filesink` is an explicitly managed rotating file sink for Go applications.
+It uses only the Go standard library in its production module and implements
+`io.Writer`, including use with `slog.NewJSONHandler`.
+
+Install after this release is published:
+
+```sh
+go get github.com/DaniDeer/go-filesink@v0.1.0
+```
+
+This first standalone release provides:
+
+- Append acquisition that preserves existing file content and reports accepted
+  byte counts without replaying partial writes.
+- Manual and size-threshold rotation while preserving individual write
+  boundaries across file segments, including writes larger than the threshold.
+- Explicit active-file synchronization through `Sync`.
+- Caller-scheduled, synchronous maintenance for streaming gzip compression,
+  tested process-interruption recovery states, and archive retention.
+- Concurrent writes, synchronization, and rotation during long compression
+  or recovery-comparison streams, with conservative identity validation and
+  no-replace archive publication.
+
+`Open` acquires the active regular file and requires an existing parent
+directory. A single owner must control the active path, including aliases, in a
+trusted local directory on a supported local filesystem. Network shares and
+UNC paths are outside the qualified conditions. Supported native test targets
+are Linux AMD64, Linux ARM64, Windows AMD64, and macOS ARM64; archive publication
+also requires stable file identities and same-filesystem no-replace hard-link
+support.
+
+The caller schedules `Maintain` and handles its errors; the library starts no
+background workers. `Write` reports bytes accepted by the file API, `Sync`
+requests synchronization of the active file, and `Close` releases resources
+and returns its cached cleanup result. `Close` does not implicitly call
+`Sync` or `Maintain`. A `slog.Logger` convenience method may discard handler
+errors; use an error-observing boundary when delivery errors must be reported.
+
+Retention limits are assessed after maintenance and are not a physical disk
+quota. Callers must allow space for raw archives, temporary gzip stages, and
+metadata. Hostile concurrent directory manipulation and cross-process
+coordination are outside the supported contract. Process-interruption recovery
+and file synchronization do not guarantee power-loss durability. Inventory
+scans and namespace transitions can contend with active operations; the
+project makes no latency, fairness, or shutdown-time guarantee.
+
+See the [usage guide](https://danideer.github.io/go-filesink/usage/),
+[operations guide](https://danideer.github.io/go-filesink/operations/),
+[architecture](https://danideer.github.io/go-filesink/architecture/),
+[storage and recovery](https://danideer.github.io/go-filesink/storage-recovery/),
+[qualification record](https://danideer.github.io/go-filesink/qualification/),
+and [Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink).
 
 ## Post-publication verification
 
-Do not run these checks until the owner has approved publication and the
-`v0.1.0` tag exists. Verify installation from a disposable consumer module,
-not from the go-filesink repository, so the repository is not treated as the
-main module being requested:
+Run these checks only after the owner has approved publication and tag `v0.1.0`
+exists. Use an independent temporary consumer module, not the go-filesink
+repository root:
 
 ```sh
 set -eu
@@ -136,13 +172,12 @@ GO
 
 go run .
 
-# Check that the module proxy serves the full archive, not only metadata.
+# Verify the public module proxy serves the tagged source archive.
 GOMODCACHE="$proxy_cache" GOPROXY=https://proxy.golang.org GONOPROXY=none \
   go mod download -json github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
-Also inspect the exact tag and GitHub Release URL, and confirm that the
+Then verify the exact tag and GitHub Release URL and confirm that the
 [pkg.go.dev v0.1.0 page](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
-shows the indexed package. The trap removes the disposable consumer module on
-exit. Do not claim module availability or Go Reference indexing before
-publication.
+shows the indexed package. Do not claim module-proxy availability or Go
+Reference indexing before publication.
