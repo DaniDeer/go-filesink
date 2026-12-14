@@ -6,20 +6,21 @@
 
 An explicitly owned rotating file writer for Go. It provides accurate
 `io.Writer` byte counts, no-replace rotation, archive recovery, compression,
-and retention. The v0.2.0 candidate adds opt-in managed maintenance while
-retaining the manual `Open` API. Production code uses only the Go standard
-library.
+and retention. The v0.2.0 release candidate adds opt-in managed maintenance
+while retaining the manual `Open` API. Production code uses only the Go
+standard library.
 
 ## Install
 
-The latest published release is v0.1.0. Install it with:
+The v0.1.0 published release provides caller-managed maintenance. Install that
+version with:
 
 ```sh
 go get github.com/DaniDeer/go-filesink@v0.1.0
 ```
 
-The managed-maintenance API in the v0.2.0 candidate is not in v0.1.0. After
-v0.2.0 is published, install that API with:
+Managed maintenance was added after v0.1.0 and is part of the v0.2.0 release
+candidate. After the v0.2.0 tag is published, install it with:
 
 ```sh
 go get github.com/DaniDeer/go-filesink@v0.2.0

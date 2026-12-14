@@ -32,7 +32,10 @@ before calling `Close`; Close cannot stop a scheduler the caller created.
 With `OpenManaged`, choose a positive interval
 using archive growth, temporary disk capacity, and the acceptable contention
 of inventory and retention transactions. Scheduled passes retry
-nonterminal failures at the next interval and stop after terminal `ErrFailed`.
+a nonterminal failure at the next interval. The worker stops only after one
+of its own scheduled executions returns an error matching terminal
+`ErrFailed`; an explicit `Maintain` result does not directly stop it, and its
+next scheduled pass may observe and record another terminal failure.
 A maintenance pass captures a finite verified transformation set; later
 archives are not added to that set. They are still counted by the final
 retention inventory. With gzip enabled, those raw archives are not eligible

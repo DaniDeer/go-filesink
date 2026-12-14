@@ -8,10 +8,12 @@ go get github.com/DaniDeer/go-filesink@v0.1.0
 
 The module path is `github.com/DaniDeer/go-filesink`; import it as package
 `filesink`. The [published v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
-covers manual `Open` and `Maintain` only. The managed APIs below are part of
-the v0.2.0 candidate; they are not available from v0.1.0. After v0.2.0 is
-published, install it with `go get github.com/DaniDeer/go-filesink@v0.2.0`
-and use the [v0.2.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
+covers `Open`, `Write`, `Sync`, `Rotate`, `Maintain`, and `Close`; maintenance
+scheduling is exclusively caller-managed in that release. The v0.2.0
+candidate adds `OpenManaged` and `MaintenanceDiagnostics`. They are not
+available from v0.1.0. After v0.2.0 is published, install it with
+`go get github.com/DaniDeer/go-filesink@v0.2.0` and use the
+[v0.2.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
 
 ## Acquire a sink
 
