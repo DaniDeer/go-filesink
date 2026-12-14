@@ -192,8 +192,22 @@ func TestBufferedRecordZeroWriteReplacementFailsClosed(t *testing.T) {
 	file := sink.file
 	sink.file = &replacePathAfterPartialFile{activeFile: file, path: path, prefix: 0, err: fault}
 	sink.activeMu.Unlock()
-	if err := sink.Flush(); !errors.Is(err, ErrFailed) || !errors.Is(err, fault) {
-		t.Fatalf("Flush after path replacement = %v, want terminal ownership failure", err)
+	flushErr := sink.Flush()
+	if runtime.GOOS == "windows" {
+		// The open append handle denies deletion, so the path remains owned and
+		// the zero-byte failure is retryable rather than an identity mismatch.
+		if flushErr == nil || errors.Is(flushErr, ErrFailed) {
+			t.Fatalf("Flush after Windows denied replacement = %v, want retryable sharing error", flushErr)
+		}
+		assertContents(t, dir, "active", "")
+		if err := sink.Flush(); err != nil {
+			t.Fatalf("Flush retry after blocked replacement = %v", err)
+		}
+		assertContents(t, dir, "active", "pending\n")
+		return
+	}
+	if !errors.Is(flushErr, ErrFailed) || !errors.Is(flushErr, fault) {
+		t.Fatalf("Flush after path replacement = %v, want terminal ownership failure", flushErr)
 	}
 	if n, err := sink.Write([]byte("later\n")); n != 0 || !errors.Is(err, ErrFailed) {
 		t.Fatalf("Write after ambiguous zero-byte failure = (%d, %v)", n, err)
@@ -251,8 +265,22 @@ func TestRecordModeDoesNotTruncateReplacementPath(t *testing.T) {
 	file := sink.file
 	sink.file = &replacePathAfterPartialFile{activeFile: file, path: path, prefix: 2, err: fault}
 	sink.activeMu.Unlock()
-	if n, err := sink.Write([]byte("record\n")); n != 2 || !errors.Is(err, ErrFailed) || !errors.Is(err, fault) {
-		t.Fatalf("Write after replacement = (%d, %v)", n, err)
+	n, writeErr := sink.Write([]byte("record\n"))
+	if runtime.GOOS == "windows" {
+		// Windows denies unlinking an actively owned file. The partial prefix is
+		// therefore rolled back through the verified secondary truncate handle.
+		if n != 0 || writeErr == nil || errors.Is(writeErr, ErrFailed) {
+			t.Fatalf("Write after Windows denied replacement = (%d, %v), want retryable rollback", n, writeErr)
+		}
+		assertContents(t, dir, "active", "")
+		if n, err := sink.Write([]byte("record\n")); n != len("record\n") || err != nil {
+			t.Fatalf("Write after verified Windows rollback = (%d, %v)", n, err)
+		}
+		assertContents(t, dir, "active", "record\n")
+		return
+	}
+	if n != 2 || !errors.Is(writeErr, ErrFailed) || !errors.Is(writeErr, fault) {
+		t.Fatalf("Write after replacement = (%d, %v)", n, writeErr)
 	}
 	assertContents(t, dir, "active", "replacement")
 }

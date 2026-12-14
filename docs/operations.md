@@ -46,6 +46,12 @@ only the prefix initially accepted by the file API and the final on-disk state
 is uncertain. Later operations are rejected. No record is automatically
 replayed.
 
+On Windows, the append handle does not provide the access right required for
+truncation. Record rollback therefore opens a second non-append handle and
+verifies that it identifies the same active file before truncating. The caller
+must provision permissions that allow this operation. Windows sharing rules
+may also prevent replacing the active path while the sink owns its handle.
+
 This rollback is an in-process recovery step, not a transaction. Process
 termination between append and rollback can leave a partial record. The
 format-neutral sink has no framing or startup rule for identifying and

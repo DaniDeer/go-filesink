@@ -89,6 +89,14 @@ func openOSFile(path string, flags int, mode fs.FileMode) (activeFile, error) {
 	return os.OpenFile(filepath.Clean(path), flags, mode)
 }
 
+// ownedActiveFile keeps the active path alongside its handle so platforms
+// with append-only handle rights can perform verified record rollback through
+// a second handle to the same file.
+type ownedActiveFile struct {
+	*os.File
+	path string
+}
+
 func acquire(config Config, open func(string, int, fs.FileMode) (activeFile, error)) (activeFile, string, int64, error) {
 	file, path, size, _, err := acquireWithArchiveScan(config, open)
 	return file, path, size, err
@@ -144,6 +152,9 @@ func openActive(path string, before fs.FileInfo, open func(string, int, fs.FileM
 	file, err := open(path, flags, 0o600)
 	if err != nil {
 		return nil, 0, err
+	}
+	if native, ok := file.(*os.File); ok {
+		file = &ownedActiveFile{File: native, path: path}
 	}
 	info, err := checkOpenedFile(path, file, before)
 	if err != nil {

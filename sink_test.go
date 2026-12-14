@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -205,7 +206,17 @@ func TestRecordModeRejectsReplacementBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		// Go's Windows append handle does not grant delete sharing. Verify the
+		// native sharing boundary and confirm the still-owned file remains usable.
+		unit := []byte("still owned\n")
+		if n, writeErr := sink.Write(unit); n != len(unit) || writeErr != nil {
+			t.Fatalf("Write after Windows denied replacement = (%d, %v)", n, writeErr)
+		}
+		assertContents(t, dir, "active", string(unit))
+		return
 	}
 	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
 		t.Fatal(err)
