@@ -38,8 +38,9 @@ macOS ARM64 checks, then deployed Pages successfully. This supersedes the
 earlier report that its macOS job was cancelled.
 
 GitHub independently reports `main` as the default branch, the public
-description and homepage are configured, and the `Protect main` ruleset is
-active. Alert enumeration through the current GitHub connection returned 403.
+description, homepage, and repository topics are configured, and the
+`Protect main` ruleset is active. Alert enumeration through the current GitHub
+connection returned 403.
 
 ## Repository setup evidence
 
