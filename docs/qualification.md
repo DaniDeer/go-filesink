@@ -164,39 +164,42 @@ decisions are separate. Release preparation is in [release readiness](release.md
 
 ## GFS-E05.2 managed maintenance
 
-The design adds `OpenManaged(config, interval)` over the existing `*Sink` and
-a bounded `MaintenanceDiagnostics` snapshot. Manual `Open` remains worker-free.
+PR #31 added `OpenManaged(config, interval)` over the existing `*Sink` and a
+bounded `MaintenanceDiagnostics` snapshot. Manual `Open` remains worker-free.
 The managed worker is periodic-only, fixed-delay, and instance-local; it does
 not run an initial or final pass, react to rotations, or use a global
-scheduler. These results apply to the implementation at code commit
-[`fc83622235d92502d10f9cd4560944a6a0693b97`](https://github.com/DaniDeer/go-filesink/commit/fc83622235d92502d10f9cd4560944a6a0693b97),
-tree `682e35bfda693af1bd64969cb22225f9e02b1d3e`; documentation-only updates
-followed it on the feature branch.
+scheduler. The corrected PR head was
+[`0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e`](https://github.com/DaniDeer/go-filesink/commit/0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e),
+tree `9c29475bf0b2809befbfd97d15b06559af25d2f3`. It merged as
+`39821522f358bb6b7cb389ff110070f13ba525f4` with the same tree.
 
 | Check | Local evidence | Result |
 | --- | --- | --- |
 | Focused managed lifecycle and C4 streaming/Close regressions | Focused `go test -race` selection in the qualified mounted Nix runtime | PASS; 100 repetitions |
 | Complete race-enabled regression suite | `./scripts/verify-tests.sh` through `./scripts/verify-all.sh`; three full repetitions | PASS; 90.4% statement coverage |
-| Final-review canonical rerun | `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` on the corrected working tree, Nix 2.34.0 / Go 1.26.12, Linux AMD64 | PASS; all six gates, 90.4% coverage; security scans reported no vulnerabilities; documentation lint, links, strict site build, and Mermaid runtime staging passed |
 | Go 1.26.2 compatibility | `GOTOOLCHAIN=local CGO_ENABLED=1 ./scripts/verify-native.sh` using the official Go 1.26.2 archive with its published SHA-256 verified | PASS on Linux AMD64 |
 | Worker completion | Fifty managed Open/Close cycles each waited for that sink's `maintenanceDone` channel | PASS for tested worker exits; this did not independently measure process goroutines, descriptors, or native handles |
 | Managed acquisition/close cost | `BenchmarkManagedOpenCloseOverhead`, five runs of 100 iterations, Go 1.26.12, Linux AMD64, Nix 2.34.0, four-CPU quota; manual median 25.215 µs/op, managed median 26.836 µs/op. Managed cases used 46 vs 39 allocations/op and about 550 additional bytes/op. | Measured descriptive startup/join cost only; not a steady-state or statistical claim |
 | Bounded-storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was skipped because this runtime did not provide a separately verified disposable bounded filesystem. Existing C5 bounded-storage evidence is unchanged. | NOT RUN for this milestone |
-| Documentation | Markdown lint, local links, strict clean Zensical build, Mermaid runtime staging | PASS on the final documentation content |
-| Vulnerability analysis on the earlier implementation run | `verify-security.sh` could not fetch `https://vuln.go.dev/index/modules.json.gz`; the configured proxy timed out. TLS verification remained enabled. | BLOCKED at that earlier revision; superseded by the successful final-review rerun above |
-| Hosted acceptance before final-review corrections | PR #31 head `fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`, CI workflow [49301093116](https://github.com/DaniDeer/go-filesink/actions/runs/49301093116), CodeQL runs 49301082385 / 151693646930 | PASS on that earlier head: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, macOS ARM64, and CodeQL. Pages correctly skipped on the feature branch. This is historical evidence, not acceptance of the corrected head. |
+| Local canonical verification | Nix 2.34.0 / Go 1.26.12 on Linux AMD64; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` | PASS; all six gates, 90.4% coverage, no vulnerabilities found. A subsequent documentation-only rerun passed Markdown lint, local links, strict site build, and Mermaid staging. |
+| Hosted final PR checks | PR #31 head `0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e`, workflow [49311136558](https://github.com/DaniDeer/go-filesink/actions/runs/49311136558) | PASS: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, and macOS ARM64. CodeQL and CodeRabbit passed; Pages was correctly skipped on the feature branch. |
+| Merged-main validation | Main commit `39821522f358bb6b7cb389ff110070f13ba525f4`, tree `9c29475bf0b2809befbfd97d15b06559af25d2f3`; workflow [49316927289](https://github.com/DaniDeer/go-filesink/actions/runs/49316927289) | PASS: canonical quality, Go 1.26.2 compatibility, all three native platform jobs, and GitHub Pages deployment. |
 
-The earlier implementation run did not complete all six canonical gates
-because its vulnerability-feed request timed out. The final-review rerun
-completed all six gates successfully, including both security scans. The Nix
-environment was Nix 2.34.0 / Go 1.26.12 on Linux AMD64, kernel 6.18.64,
-overlayfs, 4 CPUs, and a 4-CPU / 32-GiB cgroup limit. `flake.lock` remains at
-SHA-256
-`87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-The canonical release coverage target of 90% is met locally. On PR #31, the
-first macOS run exposed a test fixture that had not resolved its temporary
-directory symlink. The fixture now uses `filepath.EvalSymlinks`, matching the
-established cross-platform test helper; the corrected macOS job passed on the
-head recorded above. This qualification does not alter the historical v0.1.0
-or C0–C6 evidence above; managed maintenance remains subject to CodeRabbit
-completion and owner review.
+The initial local implementation run's vulnerability-feed timeout was
+superseded by the successful six-gate run above. The first PR macOS run caught
+an unresolved temporary-directory symlink; the fixture was corrected with
+`filepath.EvalSymlinks` and the corrected native job passed. The managed
+50-cycle test proves worker exit only; it does not independently measure
+process goroutine or native-handle stability. Historical v0.1.0 and C0–C6
+qualification evidence above remains unchanged.
+
+## GFS-E06 structured error architecture
+
+Owner accepted the existing idiomatic Go error contract for v0.2.0 after
+review of main commit `39821522f358bb6b7cb389ff110070f13ba525f4`. Retain
+`ErrFailed`, `ErrRetentionUnsatisfied`, standard-library path and filesystem
+errors, native causes, wrapping, and `errors.Join`. No typed error API,
+additional sentinel taxonomy, or stable operation enumeration is introduced.
+Future operation classification and observer/statistics designs remain
+deferred until concrete consumer requirements are established. This is an
+architecture disposition, not an implementation change or release blocker.

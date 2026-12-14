@@ -65,6 +65,17 @@ flush, sync, and close errors through an application-owned path that does not
 recursively log through the same failing sink. In managed mode, inspect
 `MaintenanceDiagnostics` for admitted maintenance failures.
 
+The public error contract remains idiomatic Go: `ErrFailed` identifies
+terminal active-file failure, `ErrRetentionUnsatisfied` identifies a
+nonterminal retention shortfall, and standard filesystem, path, I/O, and
+native errors preserve their `errors.Is`/`errors.As` causes. Multiple cleanup
+or operation failures use `errors.Join`. GFS-E06 review accepted this design
+for v0.2.0; there is no additional typed error API or stable operation/phase
+enumeration. Do not parse error messages or treat current `fs.PathError.Op`
+strings as a stable phase vocabulary. Future operation classification and
+observer/statistics requirements remain deferred until a concrete consumer
+need is established.
+
 ## Shutdown
 
 Stop producers first. In manual mode, stop and join the caller-owned
