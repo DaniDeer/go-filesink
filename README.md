@@ -4,9 +4,10 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/DaniDeer/go-filesink.svg)](https://pkg.go.dev/github.com/DaniDeer/go-filesink)
 [![MIT License](https://img.shields.io/github/license/DaniDeer/go-filesink)](LICENSE)
 
-An explicitly managed rotating file writer for Go. It provides accurate
-`io.Writer` byte counts, owned-file lifecycle, no-replace rotation, and
-caller-scheduled archive compression and retention. Production code uses only
+An explicitly owned rotating file writer for Go. It provides accurate
+`io.Writer` byte counts, no-replace rotation, archive recovery, compression,
+and retention. Use `Open` with caller-scheduled maintenance or opt in to
+fixed-delay managed maintenance with `OpenManaged`. Production code uses only
 the Go standard library.
 
 ## Install
@@ -65,8 +66,9 @@ the handle and returns its cached cleanup result; it does not call `Sync` or
 - Rotate before a write would cross the configured size threshold, or call
   `Rotate` explicitly.
 - Preserve write boundaries across segments, including oversized writes.
-- Run compression recovery, streaming gzip, and retention through explicit,
-  synchronous `Maintain` calls.
+- Run compression recovery, streaming gzip, and retention synchronously with
+  explicit `Maintain` calls or fixed-delay `OpenManaged` passes; inspect
+  failures through a bounded diagnostic snapshot.
 - Permit active writes, syncs, and rotations during long compression or
   recovery-comparison streams.
 - Use as an `io.Writer`, including with `slog.NewJSONHandler`.
@@ -78,8 +80,9 @@ the handle and returns its cached cleanup result; it does not call `Sync` or
   cross-process coordination are outside the contract.
 - Rotation and gzip publication require same-filesystem no-replace hard-link
   support. Unsupported operations fail safely.
-- Callers schedule maintenance and report its errors. There are no background
-  workers or implicit shutdown maintenance.
+- `Open` has no worker and leaves maintenance scheduling and errors to the
+  caller. `OpenManaged` owns one maintenance worker per sink. Neither mode
+  performs implicit initial or shutdown maintenance.
 - Retention limits apply to completed archives at the final maintenance
   assessment. They are not a physical storage quota; allow room for raw and
   staged gzip data.

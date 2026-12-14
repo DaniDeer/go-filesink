@@ -23,7 +23,7 @@ migration. These are consumer inputs, not go-filesink defaults.
 | 100 MiB threshold | `Config.MaxBytes = 100 * 1024 * 1024` | Confirm effective value and oversized-record expectations. |
 | Five backups | `Retention.MaxBackups = 5` | Decide whether logical byte limits are also needed. |
 | 30-day age | `Retention.MaxAge = 30 * 24 * time.Hour` | Preserve the rotation timestamp policy. |
-| Gzip | `Config.Gzip` | Preserve compression policy and schedule explicit maintenance. |
+| Gzip | `Config.Gzip` | Preserve compression policy and select `OpenManaged` or caller-owned explicit maintenance. |
 | 8 KiB buffering | Caller-owned `bufio.Writer` if retained | Select buffer ownership, record boundaries, flush/error observation, and flush-before-sync behavior. |
 
 Legacy timestamped archives remain outside go-filesink's private archive
@@ -34,8 +34,8 @@ an approved migration plan preserving bytes, age, ownership and rollback.
 
 - Backend defaults, units, and how file sink configuration maps from the
   logger factory.
-- Maintenance owner, trigger and cadence, single-flight/coalescing policy,
-  bounded multi-sink work, retries, and reporting of maintenance failures.
+- Whether to use `OpenManaged`, its cadence, single-flight behavior across
+  multiple independent sinks, retries, and reporting of maintenance failures.
 - Buffering and record boundaries; distinct Write, Flush, Sync, Maintain and
   Close guarantees.
 - Adapter and lifecycle lock ownership. No consumer lock should be held over

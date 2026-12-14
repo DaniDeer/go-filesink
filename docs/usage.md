@@ -40,7 +40,48 @@ are disabled unless supplied.
 | `Retention.MaxBackups` | Maximum completed archive count; zero disables the limit. |
 | `Retention.MaxAge` | Expiration duration measured from each archive's rotation timestamp; zero disables it. |
 | `Retention.MaxTotalBytes` | Logical bytes in completed archives; zero disables it. |
-| `Gzip` | Enables raw archive compression during explicit `Maintain`; default false. |
+| `Gzip` | Enables raw archive compression during explicit or scheduled `Maintain`; default false. |
+
+## Managed maintenance
+
+`Open` remains fully manual and creates no timer or worker. To opt in to
+instance-local fixed-delay maintenance, use `OpenManaged` with a positive
+interval. Its first pass starts after one interval; the next delay begins
+after the previous pass completes. There is no default interval, initial
+pass, rotation trigger, or shutdown pass. Explicit `Maintain` remains
+available in either mode.
+
+```go
+import (
+	"errors"
+	"time"
+
+	filesink "github.com/DaniDeer/go-filesink"
+)
+
+func runManaged(config filesink.Config, record []byte, report func(error)) (err error) {
+	sink, err := filesink.OpenManaged(config, 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, sink.Close()) }()
+
+	if _, err := sink.Write(record); err != nil {
+		return err
+	}
+	if diagnostics := sink.MaintenanceDiagnostics(); diagnostics.Last != nil {
+		report(diagnostics.Last)
+	}
+	return nil
+}
+```
+
+The snapshot contains a saturating failure count and the first and most recent
+wrapped errors from admitted `Maintain` executions. A successful pass does
+not clear prior failures, and the snapshot remains available after Close.
+Admission rejections are not executions. The number of retained error values
+is bounded; arbitrary error values do not have a byte-level memory bound.
+`Close` reports resource-cleanup errors only.
 
 Negative limits are invalid. An oversized `Write` may occupy a whole segment;
 the next nonempty write rotates first.

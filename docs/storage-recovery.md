@@ -59,8 +59,10 @@ flowchart TD
 
 ## `Maintain` and recovery
 
-Each pass captures a finite set of verified identities and expected recovery
-states. Recovery may hand the same captured segment to normal compression;
+`Open` leaves maintenance scheduling to the caller. `OpenManaged` runs the
+same pass at a fixed delay. Each pass captures a finite set of verified
+identities and expected recovery states. Recovery may hand the same captured
+segment to normal compression;
 later rotations are not adopted into the transform set. The final retention
 inventory is separate and counts all completed archives, including later raw
 archives. Compression requires temporary space for the raw archive and the
