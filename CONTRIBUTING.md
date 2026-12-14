@@ -28,9 +28,43 @@ pinned Mermaid runtime for the lifetime of the preview and removes it when the
 server exits. The strict production build uses the same helper through
 `scripts/verify-documentation.sh` and is part of the canonical documentation
 gate. The helper uses an exclusive directory lock to serialize concurrent
-preview and build commands. If it is killed without running cleanup, check the
-PID in `docs/assets/javascripts/.mermaid-runtime.lock/pid` and remove the stale
-lock only after confirming that process is no longer running.
+preview and build commands. Forced termination can leave both the staging lock
+and the staged Mermaid asset behind. Do not remove either until you have
+confirmed that they belong to the abandoned run:
+
+1. Read the PID in `docs/assets/javascripts/.mermaid-runtime.lock/pid` and use
+   the platform process listing to verify the command and checkout path, then
+   confirm that wrapper invocation is no longer running; do not rely on the PID
+   alone because the operating system may have reused it. Also confirm that no
+   preview, build, or renderer process for this checkout still uses the staged
+   asset. Check that the lock directory contains only the expected `pid` file;
+   preserve any additional or unfamiliar entry.
+2. Verify that `docs/assets/javascripts/mermaid-12.4.1.min.js` is a regular
+   file, not a symlink, and compare its bytes with the pinned runtime output:
+
+   ```sh
+   runtime="$(nix build --no-update-lock-file --no-link --print-out-paths path:.#mermaid-runtime)"
+   cmp docs/assets/javascripts/mermaid-12.4.1.min.js \
+     "$runtime/share/mermaid/mermaid-12.4.1.min.js"
+   ```
+
+   Corroborate the lock PID, file identity, and modification time with the
+   abandoned wrapper invocation or available run evidence. A matching hash
+   alone does not establish ownership. The helper refuses to overwrite a
+   pre-existing asset, so preserve any file whose history or ownership is
+   ambiguous.
+3. Only when both artifacts are confirmed to belong to the abandoned run,
+   remove the exact asset, then the lock's `pid` file, then the lock directory:
+
+   ```sh
+   rm docs/assets/javascripts/mermaid-12.4.1.min.js
+   rm docs/assets/javascripts/.mermaid-runtime.lock/pid
+   rmdir docs/assets/javascripts/.mermaid-runtime.lock
+   ```
+
+   Do not use recursive removal. Restart the normal preview or documentation
+   command. If the process, ownership, or pre-existing-file checks are
+   inconclusive, stop and preserve the evidence.
 
 ## Pinned toolchain and devcontainer updates
 

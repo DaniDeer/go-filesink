@@ -130,6 +130,7 @@ sequenceDiagram
   accDescr: During a long compression or recovery stream outside operation locks, already-admitted Write, Sync, and Rotate operations may progress. Setup, commit, scans, and retention are serialized and may contend. Once Close begins, new operations are rejected and Close waits for admitted Maintain to finish or stop safely.
 
   actor Caller
+  participant Close as Close method
   participant Maint as Admitted Maintain
   participant Active as Active-operation path
   participant Life as lifeMu
@@ -145,16 +146,19 @@ sequenceDiagram
   and
     Maint->>Maint: Compress or compare bytes
   and
-    Caller->>Life: Close begins and admission closes
-    Note over Life,Caller: Close waits for admitted operations to drain.
+    Caller->>Close: Close() once
+    Close->>Life: Stop admission; wake queued Maintain callers
+    Note over Close,Life: Close waits for admitted operations to drain with lifeMu released.
   end
   Note over Life,Caller: Requests arriving after Close begins are rejected with fs.ErrClosed.
   Maint->>Store: Revalidate and commit
   Maint->>Store: Final inventory and retention assessment
   Maint-->>Life: Release admission after handles and reservations drain
-  Life-->>Caller: Drain completes
-  Caller->>Active: Close active handle once
-  Active-->>Caller: Return cached cleanup result
+  Life-->>Close: Admitted-operation drain completes
+  Close->>Active: Close owned active handle exactly once
+  Active-->>Close: Cleanup result
+  Close->>Life: Publish closed state and cached cleanup result
+  Close-->>Caller: Return cached cleanup result
 ```
 
 *This illustrates a progress path during streaming, not lock-free execution, fairness, or a latency bound.*
