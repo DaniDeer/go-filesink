@@ -24,10 +24,12 @@ Implementation and local functional qualification are complete on
 `gfse05-managed-maintenance`. The approved design adds `OpenManaged` and
 bounded `MaintenanceDiagnostics` while retaining manual `Open`, one `Sink`
 owner, periodic-only fixed-delay scheduling, and the existing Alternative C
-operation locks. Local coverage is 90.4%; local security-feed verification was
-blocked by a proxy timeout, and hosted native/quality checks are pending. See
-the [qualification record](qualification.md) for exact evidence. This
-milestone remains open for hosted acceptance and owner review.
+operation locks. Local coverage is 90.4%; local vulnerability-feed access
+timed out through the proxy, while all six hosted canonical gates and all
+required native/minimum-Go checks passed on PR #31 head
+`fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`. CodeRabbit review and owner
+acceptance remain open. See the [qualification record](qualification.md) for
+exact evidence.
 
 ## GFS-11: integration implementation
 

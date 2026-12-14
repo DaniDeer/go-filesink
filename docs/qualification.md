@@ -183,7 +183,7 @@ followed it on the feature branch.
 | Bounded-storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was skipped because this runtime did not provide a separately verified disposable bounded filesystem. Existing C5 bounded-storage evidence is unchanged. | NOT RUN for this milestone |
 | Documentation | Markdown lint, local links, strict clean Zensical build, Mermaid runtime staging | PASS on the final documentation content |
 | Vulnerability analysis | `verify-security.sh` could not fetch `https://vuln.go.dev/index/modules.json.gz`; the configured proxy timed out. TLS verification remained enabled. | BLOCKED; no new vulnerability result is claimed |
-| Hosted acceptance | Minimum-Go and native Linux ARM64, Windows AMD64, macOS ARM64, canonical quality, and Pages status | PENDING on the submitted PR head |
+| Hosted acceptance | PR #31 head `fe7405c3a3ba74cd6ad0b7906e4d7b49adf6a0db`, CI workflow [49301093116](https://github.com/DaniDeer/go-filesink/actions/runs/49301093116), CodeQL runs 49301082385 / 151693646930 | PASS: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, macOS ARM64, and CodeQL. Pages correctly skipped on the feature branch. CodeRabbit review remained in progress at report time. |
 
 The six canonical gates did not all complete locally: infrastructure,
 formatting, static analysis, tests/coverage, and documentation passed;
@@ -192,6 +192,10 @@ environment was Nix 2.34.0 / Go 1.26.12 on Linux AMD64, kernel 6.18.64,
 overlayfs, 4 CPUs, and a 4-CPU / 32-GiB cgroup limit. `flake.lock` remains at
 SHA-256
 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`.
-The canonical release coverage target of 90% is met locally. This qualification
-does not alter the historical v0.1.0 or C0–C6 evidence above; managed
-maintenance remains subject to hosted checks and owner review.
+The canonical release coverage target of 90% is met locally. On PR #31, the
+first macOS run exposed a test fixture that had not resolved its temporary
+directory symlink. The fixture now uses `filepath.EvalSymlinks`, matching the
+established cross-platform test helper; the corrected macOS job passed on the
+head recorded above. This qualification does not alter the historical v0.1.0
+or C0–C6 evidence above; managed maintenance remains subject to CodeRabbit
+completion and owner review.
