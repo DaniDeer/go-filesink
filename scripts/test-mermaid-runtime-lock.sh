@@ -4,9 +4,19 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 TASK_TMP="$(mktemp -d)"
+PS_BIN="$(command -v ps 2>/dev/null || true)"
+if [[ -z "$PS_BIN" ]]; then
+    for candidate in /bin/ps /usr/bin/ps; do
+        if [[ -x "$candidate" ]]; then
+            PS_BIN="$candidate"
+            break
+        fi
+    done
+fi
 FIRST_PID=""
 TERM_WRAPPER_PID=""
 TERM_CHILD_PID=""
+TERM_DESCENDANT_PID=""
 TERM_ALLOW_EXIT=""
 
 kill_owned_fixture() {
@@ -14,7 +24,13 @@ kill_owned_fixture() {
     local pid="$2"
     [[ -n "$pid" ]] || return 0
     local command
-    command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    if [[ -n "$PS_BIN" ]]; then
+        command="$("$PS_BIN" -p "$pid" -o args= 2>/dev/null || true)"
+    elif [[ -r "/proc/$pid/cmdline" ]]; then
+        command="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
+    else
+        command=""
+    fi
     if [[ "$command" == *"$TASK_TMP"* ]]; then
         kill -"$signal" "$pid" 2>/dev/null || true
     fi
@@ -49,6 +65,9 @@ cleanup() {
     if [[ -n "$TERM_CHILD_PID" ]]; then
         kill_owned_fixture TERM "$TERM_CHILD_PID"
     fi
+    if [[ -n "$TERM_DESCENDANT_PID" ]]; then
+        kill_owned_fixture TERM "$TERM_DESCENDANT_PID"
+    fi
     if [[ -n "$FIRST_PID" ]]; then
         wait_for_process_exit "$FIRST_PID" || true
     fi
@@ -57,6 +76,9 @@ cleanup() {
     fi
     if [[ -n "$TERM_CHILD_PID" ]]; then
         kill_owned_fixture KILL "$TERM_CHILD_PID"
+    fi
+    if [[ -n "$TERM_DESCENDANT_PID" ]]; then
+        kill_owned_fixture KILL "$TERM_DESCENDANT_PID"
     fi
     rm -rf -- "$TASK_TMP"
 }
@@ -152,6 +174,38 @@ wait_for_exit() {
     fi
 }
 
+pid_has_live_process() {
+    local pid="$1"
+    local state fields
+    if ! kill -0 "$pid" 2>/dev/null; then
+        return 1
+    fi
+    if [[ -r "/proc/$pid/stat" ]]; then
+        IFS= read -r fields <"/proc/$pid/stat" || return 1
+        fields="${fields##*) }"
+        read -r state _ <<<"$fields"
+    elif [[ -n "$PS_BIN" ]]; then
+        state="$("$PS_BIN" -p "$pid" -o stat= 2>/dev/null | tr -d '[:space:]' || true)"
+    else
+        echo "Cannot inspect process $pid: neither /proc nor ps is available." >&2
+        return 2
+    fi
+    [[ -n "$state" && "$state" != Z* && "$state" != X* ]]
+}
+
+wait_for_pid_stop() {
+    local pid="$1"
+    local attempts=0
+    while pid_has_live_process "$pid" && ((attempts < 1000)); do
+        ((attempts += 1))
+        sleep 0.01
+    done
+    if pid_has_live_process "$pid"; then
+        echo "Timed out waiting for process $pid to stop." >&2
+        return 1
+    fi
+}
+
 test_termination_cleanup() {
     local phase="$1"
     local phase_tmp="$TASK_TMP/termination-$phase"
@@ -184,23 +238,46 @@ FAKE_NIX
 #!/usr/bin/env bash
 set -euo pipefail
 stop_on_term() {
-    touch "$MERMAID_TEST_TERM_RECEIVED"
-    while [[ ! -e "$MERMAID_TEST_ALLOW_EXIT" ]]; do sleep 0.01; done
-    touch "$MERMAID_TEST_CHILD_STOPPED"
+    touch "$MERMAID_TEST_PARENT_TERM_RECEIVED"
+    touch "$MERMAID_TEST_PARENT_STOPPED"
     exit 0
 }
 trap stop_on_term TERM
+"$MERMAID_TEST_DESCENDANT_SCRIPT" &
+descendant_pid=$!
+printf '%s\n' "$descendant_pid" >"$MERMAID_TEST_DESCENDANT_PID"
 printf '%s\n' "$$" >"$MERMAID_TEST_CHILD_PID"
 touch "$MERMAID_TEST_CHILD_STARTED"
-while :; do sleep 0.01; done
+wait "$descendant_pid"
 HOLD_COMMAND
+
+    cat >"$phase_tmp/descendant.sh" <<'DESCENDANT'
+#!/usr/bin/env bash
+set -euo pipefail
+stop_on_term() {
+    touch "$MERMAID_TEST_TERM_RECEIVED"
+    while [[ ! -e "$MERMAID_TEST_ALLOW_EXIT" ]]; do sleep 0.01; done
+    touch "$MERMAID_TEST_DESCENDANT_STOPPED"
+    exit 0
+}
+trap stop_on_term TERM
+touch "$MERMAID_TEST_DESCENDANT_STARTED"
+while :; do sleep 0.01; done
+DESCENDANT
     chmod +x "$phase_tmp/hold-command.sh"
+    chmod +x "$phase_tmp/descendant.sh"
 
     export MERMAID_TEST_PHASE="$phase"
     export MERMAID_TEST_CHILD_PID="$phase_tmp/child.pid"
     export MERMAID_TEST_CHILD_STARTED="$phase_tmp/child-started"
     export MERMAID_TEST_CHILD_STOPPED="$phase_tmp/child-stopped"
     export MERMAID_TEST_TERM_RECEIVED="$phase_tmp/term-received"
+    export MERMAID_TEST_PARENT_TERM_RECEIVED="$phase_tmp/parent-term-received"
+    export MERMAID_TEST_PARENT_STOPPED="$phase_tmp/parent-stopped"
+    export MERMAID_TEST_DESCENDANT_STARTED="$phase_tmp/descendant-started"
+    export MERMAID_TEST_DESCENDANT_STOPPED="$phase_tmp/descendant-stopped"
+    export MERMAID_TEST_DESCENDANT_PID="$phase_tmp/descendant.pid"
+    export MERMAID_TEST_DESCENDANT_SCRIPT="$phase_tmp/descendant.sh"
     TERM_ALLOW_EXIT="$phase_tmp/allow-exit"
     export MERMAID_TEST_ALLOW_EXIT="$TERM_ALLOW_EXIT"
     export MERMAID_TEST_RUNTIME="$phase_tmp/runtime"
@@ -216,13 +293,33 @@ HOLD_COMMAND
     wait_for "$MERMAID_TEST_CHILD_STARTED"
     TERM_CHILD_PID="$(<"$MERMAID_TEST_CHILD_PID")"
     if [[ "$phase" == "command" ]]; then
+        wait_for "$MERMAID_TEST_DESCENDANT_STARTED"
+        TERM_DESCENDANT_PID="$(<"$MERMAID_TEST_DESCENDANT_PID")"
+    fi
+    if [[ "$phase" == "command" ]]; then
         test -s "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
     else
         test ! -e "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
     fi
 
     kill -TERM "$TERM_WRAPPER_PID"
-    wait_for "$MERMAID_TEST_TERM_RECEIVED"
+    if [[ "$phase" == "command" ]]; then
+        wait_for "$MERMAID_TEST_PARENT_TERM_RECEIVED"
+        wait_for "$MERMAID_TEST_TERM_RECEIVED"
+        wait_for "$MERMAID_TEST_PARENT_STOPPED"
+        wait_for_pid_stop "$TERM_CHILD_PID"
+        if pid_has_live_process "$TERM_CHILD_PID"; then
+            echo "The direct child $TERM_CHILD_PID did not stop as expected." >&2
+            return 1
+        fi
+        if ! pid_has_live_process "$TERM_DESCENDANT_PID"; then
+            echo "The descendant stopped before the ownership assertion." >&2
+            return 1
+        fi
+        test ! -e "$MERMAID_TEST_DESCENDANT_STOPPED"
+    else
+        wait_for "$MERMAID_TEST_TERM_RECEIVED"
+    fi
     test -d "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
     if [[ "$phase" == "command" ]]; then
         test -s "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
@@ -233,8 +330,18 @@ HOLD_COMMAND
     wait "$TERM_WRAPPER_PID" || status=$?
     TERM_WRAPPER_PID=""
     test "$status" -eq 143
-    test -e "$MERMAID_TEST_CHILD_STOPPED"
-    if kill -0 "$TERM_CHILD_PID" 2>/dev/null; then
+    if [[ "$phase" == "command" ]]; then
+        test -e "$MERMAID_TEST_PARENT_STOPPED"
+        test -e "$MERMAID_TEST_DESCENDANT_STOPPED"
+        if pid_has_live_process "$TERM_DESCENDANT_PID"; then
+            echo "The terminated wrapper left descendant $TERM_DESCENDANT_PID running." >&2
+            return 1
+        fi
+        TERM_DESCENDANT_PID=""
+    else
+        test -e "$MERMAID_TEST_CHILD_STOPPED"
+    fi
+    if pid_has_live_process "$TERM_CHILD_PID"; then
         echo "The terminated wrapper left child $TERM_CHILD_PID running." >&2
         return 1
     fi

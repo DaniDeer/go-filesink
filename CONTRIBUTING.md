@@ -29,13 +29,20 @@ server exits. The strict production build uses the same helper through
 `scripts/verify-documentation.sh` and is part of the canonical documentation
 gate. The helper uses an exclusive directory lock to serialize concurrent
 preview and build commands. On `INT` or `TERM`, the helper forwards termination
-to its active Nix build or documentation command and waits for that child before
-its exit cleanup removes the staged asset and releases the lock. `SIGKILL`, host
-failure, or other abrupt termination can still leave both the staging lock and
-the staged Mermaid asset behind. Interruption can also happen before the PID
-file or asset is created, so either may be absent. A missing file does not prove
-that the lock is stale. Inspect the remaining entries without changing them,
-then establish that no active process owns or uses the staging state:
+to the active command's owned process group and waits for live group members,
+including foreground descendants, before its exit cleanup removes the staged
+asset and releases the lock. This covers the repository's foreground Nix build,
+Zensical build, and preview commands; it is not a general process supervisor.
+Descendants that detach into another process group or session cannot be tracked,
+and a child that does not stop on `TERM` keeps the lock until it exits or is
+externally stopped. On Linux the helper inspects `/proc`; on other supported
+hosts it uses the host `ps` command, and refuses to start if neither is
+available. `SIGKILL`, host failure, or other abrupt termination can
+still leave the staging lock, staged asset, or wrapper-owned `runtime-paths`
+file behind. Interruption can happen before the PID file or asset is created,
+so either may be absent. A missing file does not prove that the lock is stale.
+Inspect the remaining entries without changing them, then establish that no
+active process owns or uses the staging state:
 
 1. Use the platform process listing to check for the wrapper and checkout path,
    and for any preview, build, or renderer process for this checkout that could
@@ -45,9 +52,13 @@ then establish that no active process owns or uses the staging state:
    invocation is no longer running. Do not rely on the PID alone because the
    operating system may have reused it. If the PID file is absent, use other
    available run records and lock-directory metadata to establish ownership.
-   Check that the lock directory contains only the expected `pid` file, or is
-   empty if staging stopped before creating it. Preserve any additional or
-   unfamiliar entry.
+   Check that the lock directory contains only the expected `pid` and
+   `runtime-paths` files, or a subset if staging stopped before creating them.
+   If `runtime-paths` exists, confirm that it is a regular file, not a symlink,
+   and that its location and metadata are consistent with the identified
+   abandoned wrapper. Its contents may be empty or contain the Nix output path;
+   inspect them as evidence, but do not execute or source the file. Preserve any
+   additional or unfamiliar entry.
 2. If the staged asset
    `docs/assets/javascripts/mermaid-12.4.1.min.js` exists, verify it is a
    regular file, not a symlink, and compare its bytes with the pinned runtime
@@ -67,11 +78,12 @@ then establish that no active process owns or uses the staging state:
    its ownership can still be established independently.
 3. Only after confirming that no process remains and establishing that each
    existing artifact belongs to the abandoned run, remove the confirmed asset
-   if present, remove the lock's `pid` file if present, then remove the now
-   empty lock directory with `rmdir`:
+   if present, remove the lock's `runtime-paths` and `pid` files if present,
+   then remove the now empty lock directory with `rmdir`:
 
    ```sh
    rm -f docs/assets/javascripts/mermaid-12.4.1.min.js
+   rm -f docs/assets/javascripts/.mermaid-runtime.lock/runtime-paths
    rm -f docs/assets/javascripts/.mermaid-runtime.lock/pid
    rmdir docs/assets/javascripts/.mermaid-runtime.lock
    ```
