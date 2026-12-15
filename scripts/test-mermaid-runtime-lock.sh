@@ -18,6 +18,10 @@ TERM_WRAPPER_PID=""
 TERM_CHILD_PID=""
 TERM_DESCENDANT_PID=""
 TERM_ALLOW_EXIT=""
+FORK_WRAPPER_PID=""
+FORK_WORKER_PID=""
+FORK_WRITER_PID=""
+FORK_ALLOW_EXIT=""
 
 kill_owned_fixture() {
     local signal="$1"
@@ -59,8 +63,14 @@ cleanup() {
     if [[ -n "$TERM_ALLOW_EXIT" ]]; then
         touch "$TERM_ALLOW_EXIT"
     fi
+    if [[ -n "$FORK_ALLOW_EXIT" ]]; then
+        touch "$FORK_ALLOW_EXIT"
+    fi
     if [[ -n "$TERM_WRAPPER_PID" ]]; then
         kill -TERM "$TERM_WRAPPER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$FORK_WRAPPER_PID" ]]; then
+        kill -TERM "$FORK_WRAPPER_PID" 2>/dev/null || true
     fi
     if [[ -n "$TERM_CHILD_PID" ]]; then
         kill_owned_fixture TERM "$TERM_CHILD_PID"
@@ -68,17 +78,33 @@ cleanup() {
     if [[ -n "$TERM_DESCENDANT_PID" ]]; then
         kill_owned_fixture TERM "$TERM_DESCENDANT_PID"
     fi
+    if [[ -n "$FORK_WORKER_PID" ]]; then
+        kill_owned_fixture TERM "$FORK_WORKER_PID"
+    fi
+    if [[ -n "$FORK_WRITER_PID" ]]; then
+        kill_owned_fixture TERM "$FORK_WRITER_PID"
+    fi
     if [[ -n "$FIRST_PID" ]]; then
         wait_for_process_exit "$FIRST_PID" || true
     fi
     if [[ -n "$TERM_WRAPPER_PID" ]]; then
         wait_for_process_exit "$TERM_WRAPPER_PID" || true
     fi
+    if [[ -n "$FORK_WRAPPER_PID" ]]; then
+        wait_for_process_exit "$FORK_WRAPPER_PID" || true
+    fi
     if [[ -n "$TERM_CHILD_PID" ]]; then
         kill_owned_fixture KILL "$TERM_CHILD_PID"
     fi
     if [[ -n "$TERM_DESCENDANT_PID" ]]; then
         kill_owned_fixture KILL "$TERM_DESCENDANT_PID"
+    fi
+    if [[ -n "$FORK_WORKER_PID" ]]; then
+        kill_owned_fixture KILL "$FORK_WORKER_PID"
+    fi
+    if [[ -n "$FORK_WRITER_PID" ]]; then
+        kill_owned_fixture KILL "$FORK_WRITER_PID"
+        wait "$FORK_WRITER_PID" 2>/dev/null || true
     fi
     rm -rf -- "$TASK_TMP"
 }
@@ -354,6 +380,161 @@ DESCENDANT
 
 test_termination_cleanup build
 test_termination_cleanup command
+
+test_fork_exit_during_process_scan() {
+    local phase_tmp="$TASK_TMP/fork-exit-scan"
+    local proc_root="$phase_tmp/proc"
+    local parent_stat_fifo parent_pid status=0
+    mkdir -p "$phase_tmp/repo/scripts" "$phase_tmp/runtime/share/mermaid" \
+        "$phase_tmp/bin" "$proc_root/1"
+    sed "s|^PROC_ROOT=\"/proc\"$|PROC_ROOT=\"$proc_root\"|" \
+        "$ROOT/scripts/with-mermaid-runtime.sh" \
+        >"$phase_tmp/repo/scripts/with-mermaid-runtime.sh"
+    chmod +x "$phase_tmp/repo/scripts/with-mermaid-runtime.sh"
+    printf '%s\n' 'fork-exit fixture runtime' \
+        >"$phase_tmp/runtime/share/mermaid/mermaid-12.4.1.min.js"
+    printf '%s\n' '1 (init) S 0 0 0 0' >"$proc_root/1/stat"
+
+    cat >"$phase_tmp/bin/nix" <<'FAKE_NIX'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$MERMAID_TEST_RUNTIME"
+FAKE_NIX
+    chmod +x "$phase_tmp/bin/nix"
+
+    cat >"$phase_tmp/worker.sh" <<'WORKER'
+#!/usr/bin/env bash
+set -euo pipefail
+worker_pid="$BASHPID"
+stop_on_term() {
+    touch "$MERMAID_TEST_WORKER_TERM"
+    until [[ -e "$MERMAID_TEST_ALLOW_WORKER_EXIT" ]]; do sleep 0.01; done
+    mkdir -p "$MERMAID_TEST_PROC_ROOT/$worker_pid"
+    printf '%s (worker) Z 1 %s 0 0\n' "$worker_pid" "$MERMAID_TEST_GROUP" \
+        >"$MERMAID_TEST_PROC_ROOT/$worker_pid/stat"
+    touch "$MERMAID_TEST_WORKER_STOPPED"
+    exit 0
+}
+trap stop_on_term TERM
+touch "$MERMAID_TEST_WORKER_STARTED"
+until [[ -e "$MERMAID_TEST_PUBLISH_WORKER_STAT" ]]; do sleep 0.01; done
+mkdir -p "$MERMAID_TEST_PROC_ROOT/$worker_pid"
+printf '%s (worker) S 1 %s 0 0\n' "$worker_pid" "$MERMAID_TEST_GROUP" \
+    >"$MERMAID_TEST_PROC_ROOT/$worker_pid/stat"
+touch "$MERMAID_TEST_WORKER_STAT_PUBLISHED"
+while :; do sleep 0.01; done
+WORKER
+    chmod +x "$phase_tmp/worker.sh"
+
+    cat >"$phase_tmp/fork-exit.sh" <<'PARENT'
+#!/usr/bin/env bash
+set -euo pipefail
+parent_pid="$BASHPID"
+mkdir -p "$MERMAID_TEST_PROC_ROOT/$parent_pid"
+mkfifo "$MERMAID_TEST_PROC_ROOT/$parent_pid/stat"
+printf '%s\n' "$parent_pid" >"$MERMAID_TEST_PARENT_PID"
+printf '%s\n' "$MERMAID_TEST_PROC_ROOT/$parent_pid/stat" \
+    >"$MERMAID_TEST_PARENT_STAT_FIFO"
+MERMAID_TEST_GROUP="$parent_pid" "$MERMAID_TEST_WORKER_SCRIPT" &
+printf '%s\n' "$!" >"$MERMAID_TEST_WORKER_PID"
+until [[ -e "$MERMAID_TEST_WORKER_STARTED" ]]; do sleep 0.01; done
+touch "$MERMAID_TEST_PARENT_EXITING"
+exit 0
+PARENT
+    chmod +x "$phase_tmp/fork-exit.sh"
+
+    cat >"$phase_tmp/release-stat-reader.sh" <<'WRITER'
+#!/usr/bin/env bash
+set -euo pipefail
+exec 3>"$MERMAID_TEST_PARENT_STAT_FIFO"
+touch "$MERMAID_TEST_FIFO_READER_CONNECTED"
+touch "$MERMAID_TEST_PUBLISH_WORKER_STAT"
+until [[ -e "$MERMAID_TEST_WORKER_STAT_PUBLISHED" ]]; do sleep 0.01; done
+printf '%s (parent) Z 1 %s 0 0\n' "$MERMAID_TEST_PARENT_PID" \
+    "$MERMAID_TEST_GROUP" >&3
+exec 3>&-
+rm -f -- "$MERMAID_TEST_PARENT_STAT_FIFO"
+printf '%s (parent) Z 1 %s 0 0\n' "$MERMAID_TEST_PARENT_PID" \
+    "$MERMAID_TEST_GROUP" >"$MERMAID_TEST_PARENT_STAT_FIFO"
+touch "$MERMAID_TEST_PARENT_STAT_RELEASED"
+WRITER
+    chmod +x "$phase_tmp/release-stat-reader.sh"
+
+    export MERMAID_TEST_RUNTIME="$phase_tmp/runtime"
+    export MERMAID_TEST_PROC_ROOT="$proc_root"
+    export MERMAID_TEST_GROUP=""
+    export MERMAID_TEST_WORKER_SCRIPT="$phase_tmp/worker.sh"
+    export MERMAID_TEST_WORKER_PID="$phase_tmp/worker.pid"
+    export MERMAID_TEST_WORKER_STARTED="$phase_tmp/worker-started"
+    export MERMAID_TEST_WORKER_TERM="$phase_tmp/worker-term"
+    export MERMAID_TEST_WORKER_STOPPED="$phase_tmp/worker-stopped"
+    export MERMAID_TEST_WORKER_STAT_PUBLISHED="$phase_tmp/worker-stat-published"
+    export MERMAID_TEST_PUBLISH_WORKER_STAT="$phase_tmp/publish-worker-stat"
+    export MERMAID_TEST_ALLOW_WORKER_EXIT="$phase_tmp/allow-worker-exit"
+    export MERMAID_TEST_PARENT_EXITING="$phase_tmp/parent-exiting"
+    export MERMAID_TEST_PARENT_PID="$phase_tmp/parent.pid"
+    export MERMAID_TEST_PARENT_STAT_FIFO="$phase_tmp/parent-stat-fifo.path"
+    export MERMAID_TEST_PARENT_STAT_RELEASED="$phase_tmp/parent-stat-released"
+    export MERMAID_TEST_FIFO_READER_CONNECTED="$phase_tmp/fifo-reader-connected"
+    FORK_ALLOW_EXIT="$MERMAID_TEST_ALLOW_WORKER_EXIT"
+
+    PATH="$phase_tmp/bin:$PATH" \
+        "$phase_tmp/repo/scripts/with-mermaid-runtime.sh" \
+        "$phase_tmp/fork-exit.sh" &
+    FORK_WRAPPER_PID=$!
+    wait_for "$MERMAID_TEST_PARENT_EXITING"
+    FORK_WORKER_PID="$(<"$MERMAID_TEST_WORKER_PID")"
+    parent_pid="$(<"$MERMAID_TEST_PARENT_PID")"
+    parent_stat_fifo="$(<"$MERMAID_TEST_PARENT_STAT_FIFO")"
+    MERMAID_TEST_PARENT_PID="$parent_pid"
+    MERMAID_TEST_GROUP="$parent_pid"
+    export MERMAID_TEST_PARENT_PID MERMAID_TEST_GROUP MERMAID_TEST_PARENT_STAT_FIFO="$parent_stat_fifo"
+
+    "$phase_tmp/release-stat-reader.sh" &
+    FORK_WRITER_PID=$!
+    wait_for "$MERMAID_TEST_FIFO_READER_CONNECTED"
+    wait_for "$MERMAID_TEST_PARENT_STAT_RELEASED"
+    wait_for "$MERMAID_TEST_WORKER_TERM"
+    test -d "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+    test -s "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    test ! -e "$MERMAID_TEST_WORKER_STOPPED"
+
+    touch "$FORK_ALLOW_EXIT"
+    wait "$FORK_WRITER_PID"
+    FORK_WRITER_PID=""
+    wait_for_exit "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+    wait "$FORK_WRAPPER_PID" || status=$?
+    FORK_WRAPPER_PID=""
+    test "$status" -eq 0
+    test -e "$MERMAID_TEST_WORKER_STOPPED"
+    test ! -e "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    test ! -e "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+    FORK_WORKER_PID=""
+}
+
+test_fork_exit_during_process_scan
+
+test_ps_fallback_must_inspect_wrapper() {
+    local phase_tmp="$TASK_TMP/ps-preflight" status=0
+    mkdir -p "$phase_tmp/repo/scripts" "$phase_tmp/no-proc" "$phase_tmp/bin"
+    sed "s|^PROC_ROOT=\"/proc\"$|PROC_ROOT=\"$phase_tmp/no-proc\"|" \
+        "$ROOT/scripts/with-mermaid-runtime.sh" \
+        >"$phase_tmp/repo/scripts/with-mermaid-runtime.sh"
+    chmod +x "$phase_tmp/repo/scripts/with-mermaid-runtime.sh"
+    cat >"$phase_tmp/bin/ps" <<'FAILED_PS'
+#!/usr/bin/env bash
+exit 1
+FAILED_PS
+    chmod +x "$phase_tmp/bin/ps"
+    PATH="$phase_tmp/bin:$PATH" \
+        "$phase_tmp/repo/scripts/with-mermaid-runtime.sh" true \
+        >"$phase_tmp/stdout" 2>"$phase_tmp/stderr" || status=$?
+    test "$status" -ne 0
+    grep -q 'ps cannot list process groups' "$phase_tmp/stderr"
+    test ! -e "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+}
+
+test_ps_fallback_must_inspect_wrapper
 
 test_command_exit_status() {
     local phase_tmp="$TASK_TMP/command-status"

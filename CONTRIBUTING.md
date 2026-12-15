@@ -33,11 +33,15 @@ to the active command's owned process group and waits for live group members,
 including foreground descendants, before its exit cleanup removes the staged
 asset and releases the lock. This covers the repository's foreground Nix build,
 Zensical build, and preview commands; it is not a general process supervisor.
+The wrapped command runs in its own process group and does not receive
+foreground-terminal ownership. Use it only for noninteractive commands that do
+not read from terminal input or depend on foreground job control.
 Descendants that detach into another process group or session cannot be tracked,
 and a child that does not stop on `TERM` keeps the lock until it exits or is
 externally stopped. On Linux the helper inspects `/proc`; on other supported
-hosts it uses the host `ps` command, and refuses to start if neither is
-available. `SIGKILL`, host failure, or other abrupt termination can
+hosts it uses the host `ps` command and verifies that it can list the wrapper
+before acquiring the staging lock. It refuses to start if neither inspector is
+usable. `SIGKILL`, host failure, or other abrupt termination can
 still leave the staging lock, staged asset, or wrapper-owned `runtime-paths`
 file behind. Interruption can happen before the PID file or asset is created,
 so either may be absent. A missing file does not prove that the lock is stale.
