@@ -4,11 +4,6 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if [[ "${GO_FILESINK_MERMAID_RUNTIME_STAGED:-}" != "1" ]]; then
-    exec "$ROOT/scripts/with-mermaid-runtime.sh" \
-        env GO_FILESINK_MERMAID_RUNTIME_STAGED=1 "$0" "$@"
-fi
-
 cd "$ROOT"
 
 echo "=== Markdown linting ==="
@@ -85,8 +80,5 @@ for check in \
         exit 1
     fi
 done
-
-echo "=== Mermaid runtime staging ownership regression ==="
-"$ROOT/scripts/test-mermaid-runtime-lock.sh"
 
 echo "All documentation checks passed."

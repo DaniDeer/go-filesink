@@ -5,6 +5,7 @@
   rustPlatform,
   python3Packages,
   versionCheckHook,
+  mermaidRuntime,
 }:
 
 let
@@ -29,6 +30,11 @@ let
         --replace-fail \
         'lt("https://unpkg.com/mermaid@12/dist/mermaid.min.js")' \
         'lt(new URL("assets/javascripts/mermaid-12.4.1.min.js",__md_scope))'
+      runtime_assets="$(dirname "$bundle")"
+      # Zensical copies packaged theme assets into its generated site.
+      install -m 0644 \
+        "${mermaidRuntime}/share/mermaid/mermaid-12.4.1.min.js" \
+        "$runtime_assets/mermaid-12.4.1.min.js"
     '';
   });
 in

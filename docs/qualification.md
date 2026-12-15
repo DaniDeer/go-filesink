@@ -133,12 +133,15 @@ packaging; its Python dependency set comes from the already locked
 MIT-licensed. Its pinned UI package uses an unpkg fallback for Mermaid if no
 global Mermaid object exists. Our Nix packaging narrowly patches that fallback
 to resolve the local versioned bundle against Zensical's site-root URL. The
-documentation gate stages the standalone Mermaid 12.4.1 bundle from the exact
-npm source archive and SHA-256 pin in
+pinned Zensical UI package installs the standalone Mermaid 12.4.1 bundle from
+the exact npm source archive and SHA-256 pin in
 [`nix/mermaid-runtime.nix`](https://github.com/DaniDeer/go-filesink/blob/main/nix/mermaid-runtime.nix)
-before lint and site generation. The selected browser bundle has no static or
-dynamic module imports; its optional Worker path is used by ELK layouts, which
-these flowchart and sequence diagrams do not request. The separate ESM
+beside the patched UI bundle. Zensical 0.1.6 copies packaged theme assets into
+the generated site; the documentation gate verifies that the generated runtime
+and notices exactly match the pinned package. This avoids source-tree staging
+and requires no lifecycle wrapper. The selected browser bundle has no static
+or dynamic module imports; its optional Worker path is used by ELK layouts,
+which these flowchart and sequence diagrams do not request. The separate ESM
 distribution has chunks and is not used. On 2026-12-14, all six current
 diagrams were rendered from revision `aa08846cae8eefe4ef708190a14af2441d9ac136`
 in Chromium 156.0.8078.79 on Linux. The local preview server sent this policy:
@@ -161,6 +164,34 @@ itself is MIT-licensed under the root
 [`LICENSE`](https://github.com/DaniDeer/go-filesink/blob/main/LICENSE), added in PR #9 and merged at
 `70237cff28a47c53b39fc86feac7ca153538c5ec`. License selection is distinct
 from release-publication approval.
+
+PR #42 simplifies that Mermaid integration for review. Instead of staging a
+runtime file in `docs/` under a lock, the pinned Zensical UI derivation installs
+the exact Mermaid bundle alongside its patched JavaScript assets. Zensical
+0.1.6 copies packaged theme assets into generated sites; the documentation gate
+compares the output bundle, MIT license, and third-party notices byte-for-byte
+with the pinned runtime package. The candidate's strict build completed without
+changing the documentation source tree, and Chromium displayed the Mermaid
+concurrency diagram from the generated site. The preview remains available via
+the native Zensical `serve` command. This observation verifies the rendered
+diagram and local asset path; the screenshot was a desktop dark-theme view and
+does not establish mobile rendering. Hosted checks on the final candidate
+remain the PR acceptance evidence.
+
+For PR #42, the mounted Linux AMD64 checkout was validated with Nix 2.34.0
+and Go 1.26.12 using
+`nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`.
+All six local gates passed, including race-enabled tests at 90.3% statement
+coverage and the strict documentation gate. The generated Mermaid bundle,
+license, and third-party notices matched the pinned `mermaid-runtime` output
+byte-for-byte; the local loader URL is relative to Zensical's site root, which
+supports the configured Pages base path. The source checkout had no staged
+runtime asset; generated output stayed in the ignored `site/` directory. A
+local `nix run --no-update-lock-file path:.#zensical -- serve` preview served
+root and nested documentation routes;
+Chromium visibly rendered the concurrency diagram from the nested page. This
+was a desktop dark-theme inspection only. No native Windows or macOS execution
+is implied by this local packaging evidence.
 
 ## Canonical engineering checks
 
@@ -218,7 +249,7 @@ tree `9c29475bf0b2809befbfd97d15b06559af25d2f3`. It merged as
 | Worker completion | Fifty managed Open/Close cycles each waited for that sink's `maintenanceDone` channel | PASS for tested worker exits; this did not independently measure process goroutines, descriptors, or native handles |
 | Managed acquisition/close cost | `BenchmarkManagedOpenCloseOverhead`, five runs of 100 iterations, Go 1.26.12, Linux AMD64, Nix 2.34.0, four-CPU quota; manual median 25.215 µs/op, managed median 26.836 µs/op. Managed cases used 46 vs 39 allocations/op and about 550 additional bytes/op. | Measured descriptive startup/join cost only; not a steady-state or statistical claim |
 | Bounded-storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was skipped because this runtime did not provide a separately verified disposable bounded filesystem. Existing C5 bounded-storage evidence is unchanged. | NOT RUN for this milestone |
-| Local canonical verification | Nix 2.34.0 / Go 1.26.12 on Linux AMD64; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` | PASS; all six gates, 90.4% coverage, no vulnerabilities found. A subsequent documentation-only rerun passed Markdown lint, local links, strict site build, and Mermaid staging. |
+| Local canonical verification | Nix 2.34.0 / Go 1.26.12 on Linux AMD64; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` | PASS; all six gates, 90.4% coverage, no vulnerabilities found. A subsequent documentation-only rerun passed Markdown lint, local links, and the strict site build using the then-current Mermaid staging approach. PR #42 replaces that staging approach with a pinned Zensical UI asset integration; see the current documentation-tooling note above. |
 | Hosted final PR checks | PR #31 head `0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e`, workflow [49311136558](https://github.com/DaniDeer/go-filesink/actions/runs/49311136558) | PASS: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, and macOS ARM64. CodeQL and CodeRabbit passed; Pages was correctly skipped on the feature branch. |
 | Merged-main validation | Main commit `39821522f358bb6b7cb389ff110070f13ba525f4`, tree `9c29475bf0b2809befbfd97d15b06559af25d2f3`; workflow [49316927289](https://github.com/DaniDeer/go-filesink/actions/runs/49316927289) | PASS: canonical quality, Go 1.26.2 compatibility, all three native platform jobs, and GitHub Pages deployment. |
 
@@ -342,7 +373,7 @@ published in v0.3.0; they are not part of v0.2.0.
 | Buffer memory and partial-prefix work | The 8 KiB payload cap can retain up to 8,192 integer boundaries (64 KiB on 64-bit systems), plus payload and allocation overhead. Synthetic one-byte repeated partial consumption exposes quadratic compaction cost at the configured maximum. | Bounded by configuration, but not a byte-level total-memory bound or constant-time partial-drain guarantee. No more complex data structure was justified by end-to-end evidence. |
 | Windows record rollback | The implementation uses a second non-append handle, verifies file identity, truncates without `O_TRUNC`, and closes owned handles. The replacement-path fixture establishes that the owned file remains usable after removal failure but does not classify that native removal error as a sharing violation. | Native Windows checks passed on merged main in workflow [49525175037](https://github.com/DaniDeer/go-filesink/actions/runs/49525175037). The fixture's narrower error-classification limitation remains. |
 | Actual E07 storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was explicitly run against the verified container-private `/dev/shm` tmpfs: 64 MiB total, initially all free, 4,363,247 inodes (not exhausted), Docker IPC mode `private`, non-privileged container. It observed native ENOSPC for direct stream append (524,288-byte positive prefix), record append (528,359-byte prefix then exact verified rollback), buffered stream delivery (524,288-byte prefix, exact 1,572,864-byte retained suffix, retry and subsequent rotation), and gzip-stage creation/streaming with raw preservation and retry. | PASS for the exercised byte-exhaustion paths. The optional rotation inode-exhaustion subtest skipped because no safely bounded small-inode mount was configured; the millions of `/dev/shm` inodes were not consumed. The canonical suite still skips this opt-in test unless its explicit environment acknowledgement is set. |
-| Full local canonical suite | On the actual mounted `/repo` checkout with locked Nix 2.34.0 / Go 1.26.12, `GOTOOLCHAIN=local`, read-only modules, and `flake.lock` SHA-256 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. `./scripts/verify-all.sh` ran all six gates, including the complete race suite three times. | PASS: infrastructure, formatting, static analysis (0 findings), tests/coverage (90.0%), security (no vulnerabilities found by native or Windows analysis), and docs (Markdown lint, local links, strict Zensical/Mermaid staging). The opt-in storage-exhaustion test explicitly skipped because no private bounded tmpfs acknowledgement/environment was available. |
+| Full local canonical suite | On the actual mounted `/repo` checkout with locked Nix 2.34.0 / Go 1.26.12, `GOTOOLCHAIN=local`, read-only modules, and `flake.lock` SHA-256 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. `./scripts/verify-all.sh` ran all six gates, including the complete race suite three times. | PASS: infrastructure, formatting, static analysis (0 findings), tests/coverage (90.0%), security (no vulnerabilities found by native or Windows analysis), and docs (Markdown lint, local links, strict Zensical build and exact generated Mermaid runtime/license checks; the Mermaid asset staging implementation used at that historical revision is replaced by PR #42). The opt-in storage-exhaustion test explicitly skipped because no private bounded tmpfs acknowledgement/environment was available. |
 | Go 1.26.2 | Official Linux AMD64 Go 1.26.2 archive SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` was verified before extraction. `GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=1 ./scripts/verify-native.sh` ran inside the canonical Nix environment with Go 1.26.2 explicitly first in `PATH`. | PASS: dependency verification, build, vet, and three race-enabled test repetitions on Linux AMD64. |
 | Hosted checks | The initial owner-reviewed head `aa5d62c27606c3e7b995b96382c2cd18ccf99006` and earlier revisions have their own workflow records above. | Current merged-main acceptance is workflow 49525175037 and is summarized at the top of this qualification record; earlier-head results are not substituted for it. |
 
