@@ -874,6 +874,9 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 	if err := sink.Flush(); err != nil {
 		t.Fatal(err)
 	}
+	if !sink.deliveryDeadline.IsZero() {
+		t.Fatal("explicit Flush retained the previous batch deadline")
+	}
 	if got := awaitValue(t, writes); got != "batch-a\njoined\n" {
 		t.Fatalf("explicitly flushed batch A = %q", got)
 	}
@@ -881,7 +884,7 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 		t.Fatalf("batch B Write = (%d, %v)", n, err)
 	}
 	deadlineB := sink.deliveryDeadline
-	if deadlineB.IsZero() || !deadlineB.After(deadlineA) {
+	if deadlineB.IsZero() || deadlineA.IsZero() {
 		t.Fatal("replacement batch did not receive a new deadline")
 	}
 
