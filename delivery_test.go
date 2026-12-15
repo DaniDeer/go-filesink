@@ -15,6 +15,15 @@ import (
 	"time"
 )
 
+func assertTimerDelay(t *testing.T, got, want time.Duration) {
+	t.Helper()
+	// Absolute deadlines are converted to remaining durations after scheduling,
+	// so a small amount of elapsed test/runtime time is expected.
+	if got < want-100*time.Millisecond || got > want {
+		t.Fatalf("timer delay = %s, want within 100ms of %s", got, want)
+	}
+}
+
 func TestBufferedWriteOwnsBytesAndFlushSyncRotateClose(t *testing.T) {
 	dir := testDir(t)
 	path := filepath.Join(dir, "active")
@@ -136,7 +145,7 @@ func TestBufferedPartialUnitSurvivesZeroByteRetryInSameSegment(t *testing.T) {
 	fault := errors.New("partial buffered write")
 	sink.activeMu.Lock()
 	file := sink.file
-	sink.file = &sequenceWriteActiveFile{activeFile: file, counts: []int{2, 0}, err: fault}
+	sink.file = &sequenceWriteActiveFile{activeFile: file, counts: []int{2, 1, 0, 0}, err: fault}
 	sink.activeMu.Unlock()
 	if err := sink.Flush(); !errors.Is(err, fault) {
 		t.Fatalf("first Flush = %v, want injected partial-write error", err)
@@ -146,11 +155,25 @@ func TestBufferedPartialUnitSurvivesZeroByteRetryInSameSegment(t *testing.T) {
 		t.Fatal("partial unit marker was not set after positive prefix")
 	}
 	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("second partial retry Flush = %v, want injected error", err)
+	}
+	assertContents(t, dir, "active", "abc")
+	if !sink.pendingPartial {
+		t.Fatal("second partial retry cleared the partial unit marker")
+	}
+	if err := sink.Flush(); !errors.Is(err, fault) {
 		t.Fatalf("zero-byte retry Flush = %v, want injected error", err)
 	}
-	assertContents(t, dir, "active", "ab")
+	assertContents(t, dir, "active", "abc")
 	if !sink.pendingPartial {
 		t.Fatal("zero-byte retry cleared the partial unit marker")
+	}
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("repeated zero-byte retry Flush = %v, want injected error", err)
+	}
+	assertContents(t, dir, "active", "abc")
+	if !sink.pendingPartial {
+		t.Fatal("repeated zero-byte retry cleared the partial unit marker")
 	}
 	if err := sink.Flush(); err != nil {
 		t.Fatalf("successful retry Flush = %v", err)
@@ -211,6 +234,50 @@ func TestBufferedRecordPartialWriteRollsBackOnlyIncompleteUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContents(t, dir, "active", "one\ntwo\n")
+}
+
+func TestBufferedRecordPartialBatchPreservesCompletedPrefixAtEveryPosition(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		prefix    int
+		completed string
+	}{
+		{name: "first unit", prefix: 2, completed: ""},
+		{name: "middle unit", prefix: 6, completed: "one\n"},
+		{name: "last unit", prefix: 10, completed: "one\ntwo\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testDir(t)
+			path := filepath.Join(dir, "active")
+			sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord, Buffer: BufferPolicy{MaxBytes: 32}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := sink.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			for _, unit := range []string{"one\n", "two\n", "tri\n"} {
+				if n, err := sink.Write([]byte(unit)); n != len(unit) || err != nil {
+					t.Fatalf("buffered Write = (%d, %v)", n, err)
+				}
+			}
+			fault := errors.New("partial buffered record batch")
+			sink.activeMu.Lock()
+			file := sink.file
+			sink.file = &partialActiveFile{activeFile: file, remaining: 1, prefix: tc.prefix, err: fault}
+			sink.activeMu.Unlock()
+			if err := sink.Flush(); !errors.Is(err, fault) || errors.Is(err, ErrFailed) {
+				t.Fatalf("partial Flush = %v, want recoverable write cause", err)
+			}
+			assertContents(t, dir, "active", tc.completed)
+			if err := sink.Flush(); err != nil {
+				t.Fatalf("Flush retry = %v", err)
+			}
+			assertContents(t, dir, "active", "one\ntwo\ntri\n")
+		})
+	}
 }
 
 func TestBufferedRecordZeroWriteVerifiesStateBeforeRetry(t *testing.T) {
@@ -543,15 +610,17 @@ func TestStopMaintenanceTimerDrainsPendingDeliveryTick(t *testing.T) {
 }
 
 func TestDeliveryControlKeepsLatestPendingState(t *testing.T) {
-	sink := &Sink{deliveryControl: make(chan bool, 1)}
-	sink.deliveryControl <- true
+	sink := &Sink{deliveryControl: make(chan deliveryTimerState, 1)}
+	sink.deliveryControl <- deliveryTimerState{pending: true}
+	sink.activeMu.Lock()
 	sink.signalDeliveryState(false)
-	if got := awaitValue(t, sink.deliveryControl); got {
+	sink.activeMu.Unlock()
+	if got := awaitValue(t, sink.deliveryControl); got.pending {
 		t.Fatal("coalesced delivery control retained stale pending=true state")
 	}
 	select {
 	case got := <-sink.deliveryControl:
-		t.Fatalf("unexpected second delivery state: %v", got)
+		t.Fatalf("unexpected second delivery state: %+v", got)
 	default:
 	}
 }
@@ -663,24 +732,20 @@ func TestTimedDeliveryFlushesAfterFirstPendingUnitAndRetriesAfterFailure(t *test
 	sink.file = &notifyingActiveFile{activeFile: &partialActiveFile{activeFile: file, remaining: 1, prefix: 0, err: fault}, writes: make(chan string, 3)}
 	sink.activeMu.Unlock()
 	timer := newControlledMaintenanceTimer(time.Minute)
-	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan deliveryTimerState, 1)
 	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
 	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
 	if n, err := sink.Write([]byte("first\n")); n != 6 || err != nil {
 		t.Fatal(n, err)
 	}
-	if got := awaitValue(t, timer.resets); got != time.Minute {
-		t.Fatalf("initial delay reset = %s", got)
-	}
+	assertTimerDelay(t, awaitValue(t, timer.resets), time.Minute)
 	if !timer.fire() {
 		t.Fatal("timed delivery timer was not armed")
 	}
 	if got := awaitValue(t, sink.file.(*notifyingActiveFile).writes); got != "first\n" {
 		t.Fatalf("failed timed file write payload = %q, want first attempt", got)
 	}
-	if got := awaitValue(t, timer.resets); got != time.Minute {
-		t.Fatalf("retry delay reset = %s", got)
-	}
+	assertTimerDelay(t, awaitValue(t, timer.resets), time.Minute)
 	if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, fault) {
 		t.Fatalf("timed failure diagnostics = %+v", got)
 	}
@@ -706,9 +771,9 @@ func TestTimedDeliveryFlushesAfterFirstPendingUnitAndRetriesAfterFailure(t *test
 
 func TestTimedDeliveryRearmsForNewPendingBatch(t *testing.T) {
 	timer := newControlledMaintenanceTimer(time.Minute)
-	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan deliveryTimerState, 1)
 	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control,
-		func() (bool, bool, bool) { return false, true, false })
+		func() (bool, bool, bool, time.Time) { return false, true, false, time.Time{} })
 	t.Cleanup(func() {
 		close(stop)
 		select {
@@ -717,14 +782,87 @@ func TestTimedDeliveryRearmsForNewPendingBatch(t *testing.T) {
 			t.Error("delivery timer did not stop")
 		}
 	})
-	control <- true // First nonempty batch.
-	if got := awaitValue(t, timer.resets); got != time.Minute {
-		t.Fatalf("first batch delay = %s", got)
+	firstDeadline := time.Now().Add(time.Minute)
+	control <- deliveryTimerState{pending: true, deadline: firstDeadline}
+	if got := awaitValue(t, timer.resets); got < 50*time.Second || got > time.Minute {
+		t.Fatalf("first batch remaining delay = %s", got)
 	}
-	control <- true // A new batch replaced an emptied one before state was observed.
-	if got := awaitValue(t, timer.resets); got != time.Minute {
-		t.Fatalf("new batch did not reset the prior deadline: %s", got)
+	secondDeadline := time.Now().Add(2 * time.Minute)
+	control <- deliveryTimerState{pending: true, deadline: secondDeadline}
+	if got := awaitValue(t, timer.resets); got < 110*time.Second || got > 2*time.Minute {
+		t.Fatalf("new batch remaining delay = %s, want its absolute deadline", got)
 	}
+}
+
+func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink.bufferPolicy.MaxDelay = time.Hour
+	writes := make(chan string, 4)
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &notifyingActiveFile{activeFile: file, writes: writes}
+	sink.activeMu.Unlock()
+	timer := newControlledMaintenanceTimer(time.Hour)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan deliveryTimerState, 1)
+	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
+
+	if n, err := sink.Write([]byte("batch-a\n")); n != 8 || err != nil {
+		t.Fatalf("batch A Write = (%d, %v)", n, err)
+	}
+	deadlineA := sink.deliveryDeadline
+	if n, err := sink.Write([]byte("joined\n")); n != 7 || err != nil {
+		t.Fatalf("joined Write = (%d, %v)", n, err)
+	}
+	if !sink.deliveryDeadline.Equal(deadlineA) {
+		t.Fatal("an additional unit postponed the oldest pending batch deadline")
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := awaitValue(t, writes); got != "batch-a\njoined\n" {
+		t.Fatalf("explicitly flushed batch A = %q", got)
+	}
+	if n, err := sink.Write([]byte("batch-b\n")); n != 8 || err != nil {
+		t.Fatalf("batch B Write = (%d, %v)", n, err)
+	}
+	deadlineB := sink.deliveryDeadline
+	if deadlineB.IsZero() || !deadlineB.After(deadlineA) {
+		t.Fatal("replacement batch did not receive a new deadline")
+	}
+
+	go runDeliveryTimer(time.Hour, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
+	t.Cleanup(func() {
+		if err := sink.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if got := awaitValue(t, timer.resets); got < 50*time.Minute || got > time.Hour {
+		t.Fatalf("batch B timer duration = %s, want its absolute deadline", got)
+	}
+	if !timer.fire() {
+		t.Fatal("controlled stale timer event could not be injected")
+	}
+	if got := awaitValue(t, timer.resets); got < 50*time.Minute || got > time.Hour {
+		t.Fatalf("stale timer event was not rescheduled to batch B deadline: %s", got)
+	}
+	select {
+	case got := <-writes:
+		t.Fatalf("stale batch A timer delivered replacement batch early: %q", got)
+	default:
+	}
+	if got := string(sink.buffer); got != "batch-b\n" {
+		t.Fatalf("pending bytes after stale tick = %q, want batch B", got)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	awaitSignal(t, done)
+	assertContents(t, dir, "active", "batch-a\njoined\nbatch-b\n")
 }
 
 func TestOpenWiresLowVolumeTimedDelivery(t *testing.T) {
@@ -782,15 +920,13 @@ func TestTimedDeliveryStopsAfterTerminalIntegrityFailure(t *testing.T) {
 	sink.file = wrapped
 	sink.activeMu.Unlock()
 	timer := newControlledMaintenanceTimer(time.Minute)
-	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan deliveryTimerState, 1)
 	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
 	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
 	if n, err := sink.Write([]byte("record\n")); n != 7 || err != nil {
 		t.Fatalf("buffered Write = (%d, %v)", n, err)
 	}
-	if got := awaitValue(t, timer.resets); got != time.Minute {
-		t.Fatalf("initial timer = %s", got)
-	}
+	assertTimerDelay(t, awaitValue(t, timer.resets), time.Minute)
 	if !timer.fire() {
 		t.Fatal("terminal delivery timer did not arm")
 	}
@@ -1000,6 +1136,122 @@ func TestOversizedBufferedStreamBypassReturnsAcceptedPrefix(t *testing.T) {
 	assertContents(t, dir, "active", string(unit[:3])+"!")
 }
 
+func TestBufferedWriteRechecksHealthBeforeAcknowledgingMemory(t *testing.T) {
+	dir := testDir(t)
+	sink, err := Open(Config{Filename: filepath.Join(dir, "active"), Buffer: BufferPolicy{MaxBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	if n, err := sink.Write([]byte("first\n")); n != 6 || err != nil {
+		t.Fatalf("initial buffered Write = (%d, %v)", n, err)
+	}
+
+	// Model maintenance publishing terminal health after Write's initial
+	// health check but before its bounded-memory acceptance point.
+	sink.activeMu.Lock()
+	if err := sink.operationError("write"); err != nil {
+		sink.activeMu.Unlock()
+		t.Fatal(err)
+	}
+	cause := errors.New("maintenance could not verify active ownership")
+	sink.storeMu.Lock()
+	sink.failActiveLocked("maintain", cause)
+	sink.storeMu.Unlock()
+	n, err := sink.writeBufferedLocked([]byte("later\n"))
+	sink.activeMu.Unlock()
+	if n != 0 || !errors.Is(err, ErrFailed) || !errors.Is(err, cause) {
+		t.Fatalf("buffered Write after terminal transition = (%d, %v), want zero and terminal cause", n, err)
+	}
+	if got := string(sink.buffer); got != "first\n" {
+		t.Fatalf("buffer after rejected Write = %q, want original pending unit", got)
+	}
+	if got := sink.DeliveryDiagnostics(); got.Count != 0 {
+		t.Fatalf("rejected memory acceptance counted as a delivery attempt: %+v", got)
+	}
+}
+
+func TestPendingDeliveryBlockedByTerminalHealthIsObservedOncePerRequest(t *testing.T) {
+	for _, operation := range []struct {
+		name string
+		run  func(*Sink) error
+	}{
+		{name: "Flush", run: (*Sink).Flush},
+		{name: "Sync", run: (*Sink).Sync},
+		{name: "Rotate", run: (*Sink).Rotate},
+	} {
+		t.Run(operation.name, func(t *testing.T) {
+			dir := testDir(t)
+			sink, err := Open(Config{Filename: filepath.Join(dir, "active"), Buffer: BufferPolicy{MaxBytes: 32}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
+				t.Fatalf("buffered Write = (%d, %v)", n, err)
+			}
+			cause := errors.New("terminal active identity failure")
+			sink.storeMu.Lock()
+			_ = sink.failActiveLocked("test", cause)
+			sink.storeMu.Unlock()
+			if err := operation.run(sink); !errors.Is(err, ErrFailed) || !errors.Is(err, cause) {
+				t.Fatalf("%s after terminal failure = %v", operation.name, err)
+			}
+			if got := sink.DeliveryDiagnostics(); got.Count != 1 || !errors.Is(got.Last, cause) {
+				t.Fatalf("diagnostics after blocked %s = %+v", operation.name, got)
+			}
+			if err := sink.Close(); !errors.Is(err, ErrFailed) {
+				t.Fatalf("Close after blocked %s = %v", operation.name, err)
+			}
+		})
+	}
+}
+
+func TestDirectStreamHoldsStoreOwnershipAcrossFileAppend(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		unlock()
+		if err := sink.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	sink.activeMu.Lock()
+	sink.file = &blockedDeliveryFile{activeFile: sink.file, entered: entered, release: release}
+	sink.activeMu.Unlock()
+	type result struct {
+		n   int
+		err error
+	}
+	written := make(chan result, 1)
+	go func() {
+		n, err := sink.Write([]byte("unit\n"))
+		written <- result{n: n, err: err}
+	}()
+	awaitSignal(t, entered)
+	// The barrier proves Write is inside the file append. TryLock now asserts
+	// the intended activeMu -> storeMu ownership, not an unsynchronized waiter.
+	if sink.storeMu.TryLock() {
+		sink.storeMu.Unlock()
+		t.Fatal("store ownership was released during an active stream append")
+	}
+	unlock()
+	got := awaitValue(t, written)
+	if got.n != len("unit\n") || got.err != nil {
+		t.Fatalf("Write = (%d, %v)", got.n, got.err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, dir, "active", "unit\n")
+}
+
 func TestOversizedBufferedUnitsRotateOnlyBetweenUnits(t *testing.T) {
 	dir := testDir(t)
 	path := filepath.Join(dir, "active")
@@ -1119,15 +1371,13 @@ func TestCloseStopsAndJoinsBlockedTimedDelivery(t *testing.T) {
 	sink.file = &blockedDeliveryFile{activeFile: file, entered: entered, release: release}
 	sink.activeMu.Unlock()
 	timer := newControlledMaintenanceTimer(time.Minute)
-	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan deliveryTimerState, 1)
 	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
 	go runDeliveryTimer(time.Minute, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
 	if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
 		t.Fatalf("buffered Write = (%d, %v)", n, err)
 	}
-	if got := awaitValue(t, timer.resets); got != time.Minute {
-		t.Fatalf("initial delay = %s", got)
-	}
+	assertTimerDelay(t, awaitValue(t, timer.resets), time.Minute)
 	if !timer.fire() {
 		t.Fatal("delivery timer was not armed")
 	}

@@ -77,7 +77,7 @@ triggers automatic rotation, the outgoing segment is synchronized as part of
 that rotation. `Sync` flushes first,
 `Rotate` flushes before changing segments, `Maintain` does not flush, and
 buffered `Close` attempts final delivery before releasing the handle. These
-additive APIs are candidates on this feature branch and are not part of
+additive APIs are the unreleased v0.3.0 candidate on PR #36 and are not part of
 published v0.2.0.
 
 ## Ownership overview
@@ -96,7 +96,12 @@ the current lock ownership, reservation phases, and remaining contention. The
 With buffering enabled, `activeMu` also owns the bounded byte buffer and its
 write-unit boundaries. Writes copy input while holding the existing active
 operation serialization; delivery uses the ordinary append and rotation path.
-No second storage engine or outer operation lock is introduced. Optional
+Direct stream writes briefly nest `storeMu` across the health check, any
+automatic rotation, and the active append so a concurrent store-only terminal
+verdict cannot race a successful byte count. Record writes retain identity and
+size verification and rollback under the same `activeMu` then `storeMu` order.
+Neither mode holds operation locks during long archive compression or recovery
+streams. No second storage engine or outer operation lock is introduced. Optional
 timed delivery adds one joined timer goroutine per sink only when `MaxDelay` is
 positive. Direct mode adds no delivery scheduling resource.
 

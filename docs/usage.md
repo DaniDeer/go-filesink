@@ -118,16 +118,20 @@ writer with an application-owned error-reporting path.
 
 ## Candidate record integrity and native buffering
 
-These APIs are proposed on the E07 feature branch for a later release; do not
-use them with the published v0.2.0 module. `WriteModeStream` remains the zero
-value. `WriteModeRecord` treats each `Write` call as one whole unit and attempts
-to truncate an unresolved partial append back to the verified pre-write size.
+These APIs are the unreleased v0.3.0 candidate on PR #36; the published v0.2.0
+module does not include them. `WriteModeStream` remains the zero value.
+`WriteModeRecord` treats each `Write` call as one whole unit and attempts to
+truncate an unresolved partial append back to the verified pre-write size.
 It returns `(0, err)` only when the old size is re-established. If file
 identity, size, or rollback cannot be proved, it returns an error matching
 `ErrFailed`; the reported count is only the prefix initially accepted by the
 file API, and later operations fail closed. No record is replayed
 automatically. This rollback is in-process only and cannot repair a partial
-record after process termination.
+record after process termination. An oversized unit that bypasses the buffer
+keeps the selected mode's semantics: stream mode returns the file API's
+accepted prefix and does not retain the suffix; record mode attempts verified
+rollback. The sink cannot recover bytes that it did not copy into its own
+buffer.
 
 `Buffer.MaxBytes` enables a bounded sink-owned byte buffer. Successful writes
 are copied before returning, preserving caller slice reuse and each Write
@@ -177,7 +181,13 @@ delivery/cleanup errors. Pending data that still fails during `Close` is
 discarded when the sink releases ownership. `DeliveryDiagnostics` retains a
 saturating count and first/latest errors for failed delivery attempts, not a
 record-loss count. It is separate from maintenance diagnostics and is
-available after `Close`.
+available after `Close`. A successful explicit `Flush` means the then-pending
+units were accepted by the file API; it does not mean they were synchronized.
+After a failed flush, pending units remain owned for later explicit or timed
+retry unless the active state has become terminal. A failed `Close` reports
+that final delivery failure before discarding remaining pending bytes; a
+successful `Close` does not conceal pending data because final delivery must
+have completed.
 
 ## Caller-owned buffering
 

@@ -39,6 +39,7 @@ func (s *Sink) Rotate() error {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
 	if err := s.operationError("rotate"); err != nil {
+		s.recordBlockedDelivery(err)
 		return err
 	}
 	if err := s.flushBufferLocked(); err != nil {

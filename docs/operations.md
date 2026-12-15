@@ -74,9 +74,29 @@ incomplete unit. If that rollback cannot be proved, the sink fails closed.
 
 With `MaxDelay > 0`, one sink-owned timer attempts a flush after the oldest
 pending unit has waited for the configured interval. This is a scheduling
-objective, not a deadline. Delivery retries after a fixed delay following a
-failed attempt. With `MaxDelay == 0`, low-volume data can remain pending until
-`Flush`, `Sync`, `Rotate`, a capacity flush, or `Close`.
+objective, not a deadline. Later writes joining the same nonempty buffer do
+not move that oldest-unit deadline. Once a batch empties, a later batch gets a
+new deadline, even if the worker has not processed an earlier empty-state
+notification. Timer notifications are coalesced wakeups; the active-domain
+deadline is authoritative. A failed timed attempt schedules one retry after a
+fixed delay from that attempt's completion. Explicit delivery operations may
+also retry pending bytes. Terminal `ErrFailed` stops the timer worker. A
+delayed timer or lock wait can exceed the requested interval. With
+`MaxDelay == 0`, low-volume data can remain pending until `Flush`, `Sync`,
+`Rotate`, a capacity flush, or `Close`.
+
+`DeliveryDiagnostics` counts admitted delivery requests that fail while
+buffered units are pending, including a request blocked by a previously
+published terminal failure. It excludes direct `Write` failures, admission
+rejections, standalone `Sync` failures after successful delivery, maintenance
+failures, and cleanup failures. One underlying failure can appear at more than
+one boundary: for example, a capacity flush can fail during a `slog.Handler`
+call and also increment backend delivery diagnostics; a final delivery error
+can appear both from `Close` and in the historical snapshot. These are
+observation counts, not lost-record or lost-byte counts, and must not be added
+to infer loss. The first and last retained errors preserve standard Go error
+inspection. The number of retained references is bounded, but arbitrary error
+objects can retain an unbounded amount of memory through their own graphs.
 
 ## Rotation and maintenance
 

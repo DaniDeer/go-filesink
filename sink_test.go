@@ -154,6 +154,44 @@ func TestRecordModeFailsClosedWhenRollbackCannotBeProven(t *testing.T) {
 	}
 }
 
+func TestRecordModeReportsTruncateErrorWhenSizeWasRestored(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	initial := []byte("previous\n")
+	if err := os.WriteFile(path, initial, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sink.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	writeFault := errors.New("partial record append")
+	truncateFault := errors.New("truncate reported a late error")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &partialWriteTruncateErrorActiveFile{
+		activeFile: file, prefix: 2, writeErr: writeFault, truncateErr: truncateFault,
+	}
+	sink.activeMu.Unlock()
+	n, err := sink.Write([]byte("rejected\n"))
+	if n != 0 || !errors.Is(err, writeFault) || !errors.Is(err, truncateFault) || errors.Is(err, ErrFailed) {
+		t.Fatalf("Write after verified restore = (%d, %v), want zero and both causes without terminal failure", n, err)
+	}
+	assertContents(t, dir, "active", string(initial))
+	sink.activeMu.Lock()
+	sink.file = file
+	sink.activeMu.Unlock()
+	if n, err := sink.Write([]byte("next\n")); n != len("next\n") || err != nil {
+		t.Fatalf("Write after restored-size error = (%d, %v)", n, err)
+	}
+	assertContents(t, dir, "active", string(append(initial, []byte("next\n")...)))
+}
+
 func TestRecordModeFullWriteWithErrorPreservesCountAndAllowsRetry(t *testing.T) {
 	dir := testDir(t)
 	sink, err := Open(Config{Filename: filepath.Join(dir, "active"), WriteMode: WriteModeRecord})
@@ -283,6 +321,39 @@ type partialActiveFile struct {
 	prefix      int
 	err         error
 	truncateErr error
+}
+
+type partialWriteTruncateErrorActiveFile struct {
+	activeFile
+	prefix                int
+	writeErr, truncateErr error
+	wrotePartial          bool
+}
+
+func (f *partialWriteTruncateErrorActiveFile) Write(p []byte) (int, error) {
+	if !f.wrotePartial {
+		f.wrotePartial = true
+		if f.prefix > len(p) {
+			f.prefix = len(p)
+		}
+		n, err := f.activeFile.Write(p[:f.prefix])
+		if err != nil {
+			return n, err
+		}
+		return n, f.writeErr
+	}
+	return f.activeFile.Write(p)
+}
+
+func (f *partialWriteTruncateErrorActiveFile) Truncate(size int64) error {
+	truncater, ok := f.activeFile.(activeFileTruncater)
+	if !ok {
+		return errors.New("underlying file cannot truncate")
+	}
+	if err := truncater.Truncate(size); err != nil {
+		return err
+	}
+	return f.truncateErr
 }
 
 type fullWriteErrorActiveFile struct {

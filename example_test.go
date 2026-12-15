@@ -115,3 +115,76 @@ func ExampleSink_Flush() {
 	// Output:
 	// buffered event
 }
+
+func ExampleOpenManaged() {
+	temp, err := os.MkdirTemp("", "filesink-managed-example-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := os.RemoveAll(temp); err != nil {
+			panic(err)
+		}
+	}()
+	dir, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		panic(err)
+	}
+	path := filepath.Join(dir, "events.jsonl")
+	sink, err := filesink.OpenManaged(filesink.Config{
+		Filename:  path,
+		WriteMode: filesink.WriteModeRecord,
+		Buffer:    filesink.BufferPolicy{MaxBytes: 8 << 10, MaxDelay: 250 * time.Millisecond},
+		Gzip:      true,
+	}, time.Minute)
+	if err != nil {
+		panic(err)
+	}
+	closeAndInspect := func(cause error) error {
+		closeErr := sink.Close()
+		delivery := sink.DeliveryDiagnostics()
+		maintenance := sink.MaintenanceDiagnostics()
+		var observed error
+		if delivery.Count != 0 {
+			observed = errors.Join(observed, delivery.Last)
+		}
+		if maintenance.Count != 0 {
+			observed = errors.Join(observed, maintenance.Last)
+		}
+		return errors.Join(cause, closeErr, observed)
+	}
+
+	handler := slog.NewJSONHandler(sink, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			if len(groups) == 0 && attr.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return attr
+		},
+	})
+	logger := slog.New(handler).With("component", "worker")
+	// Logger convenience methods do not return Handler errors. Call Flush and
+	// inspect DeliveryDiagnostics when delivery evidence is required.
+	logger.Info("job finished", "id", 42)
+	if err := sink.Flush(); err != nil {
+		panic(closeAndInspect(err))
+	}
+	if err := sink.Sync(); err != nil {
+		panic(closeAndInspect(err))
+	}
+	if err := sink.Close(); err != nil {
+		panic(errors.Join(err, sink.DeliveryDiagnostics().Last, sink.MaintenanceDiagnostics().Last))
+	}
+	delivery := sink.DeliveryDiagnostics()
+	maintenance := sink.MaintenanceDiagnostics()
+	if delivery.Count != 0 || maintenance.Count != 0 {
+		panic(errors.Join(delivery.Last, maintenance.Last))
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(string(contents))
+	// Output:
+	// {"level":"INFO","msg":"job finished","component":"worker","id":42}
+}

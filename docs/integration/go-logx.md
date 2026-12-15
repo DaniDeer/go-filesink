@@ -24,7 +24,7 @@ migration. These are consumer inputs, not go-filesink defaults.
 | Five backups | `Retention.MaxBackups = 5` | Decide whether logical byte limits are also needed. |
 | 30-day age | `Retention.MaxAge = 30 * 24 * time.Hour` | Preserve the rotation timestamp policy. |
 | Gzip | `Config.Gzip` | Preserve compression policy and select `OpenManaged` or caller-owned explicit maintenance. |
-| 8 KiB buffering | Caller-owned `bufio.Writer` with the published v0.2.0 API; the E07 feature branch evaluates `Config.Buffer` and record-unit semantics for a later release. | Select buffer ownership, record boundaries, delivery acknowledgment, error observation, and flush-before-sync behavior after the candidate API is accepted and published. |
+| 8 KiB buffering | Caller-owned `bufio.Writer` with published v0.2.0; the unreleased v0.3.0 candidate on PR #36 adds `Config.Buffer`. | Choose one buffer owner, record boundaries, acknowledgment contract, diagnostic handling, and flush-before-sync behavior only after candidate acceptance and publication. |
 
 Legacy timestamped archives remain outside go-filesink's private archive
 namespace and retention inventory. Do not copy, adopt, or delete them without
@@ -42,6 +42,15 @@ an approved migration plan preserving bytes, age, ownership and rollback.
   unbounded sink work without workload qualification.
 - Diagnostics for errors discarded by `slog.Logger` convenience methods and
   the deferred observation API decision in the approved design record.
+- Whether direct record delivery's identity verification cost is appropriate
+  for the consumer workload, or bounded native buffering with record mode is
+  preferable. Illustrative configurations such as an 8 KiB buffer and a
+  250 ms maximum delay are starting points for measurement, not approved
+  defaults or universal recommendations.
+- How the adapter reports delivery and maintenance snapshots without
+  duplicating backend-owned error history. A single failure can be observed
+  both by the `slog.Handler` caller and `DeliveryDiagnostics`; these counts
+  describe observation boundaries and must not be summed as lost records.
 - Shutdown order: stop producers and scheduling, join outstanding work, flush
   caller-owned buffers, apply the selected sync/maintenance policy, then
   close and report cleanup errors.

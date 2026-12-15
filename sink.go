@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"sync"
+	"time"
 )
 
 // Sink owns an append handle and admits operations through its lifecycle gate.
@@ -29,7 +30,8 @@ type Sink struct {
 	deliveryDiagnostics    DeliveryDiagnostics
 	deliveryStop           chan struct{}
 	deliveryDone           chan struct{}
-	deliveryControl        chan bool
+	deliveryControl        chan deliveryTimerState
+	deliveryDeadline       time.Time
 	file                   activeFile
 	path                   string
 	size                   int64
@@ -153,17 +155,38 @@ func (s *Sink) Write(p []byte) (int, error) {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
 
-	if err := s.operationError("write"); err != nil {
-		return 0, err
-	}
 	if len(p) == 0 {
+		if err := s.operationError("write"); err != nil {
+			return 0, err
+		}
 		return 0, nil
 	}
 	if s.bufferPolicy.MaxBytes > 0 {
+		if err := s.operationError("write"); err != nil {
+			return 0, err
+		}
 		return s.writeBufferedLocked(p)
 	}
-	// Keep the default direct path in this method so the new policy dispatch
-	// does not add another call frame to the established Write fast path.
+	if s.writeMode == WriteModeStream {
+		// Serialize the health check and append against store-only maintenance
+		// transitions. Maintenance still releases storeMu during archive streams.
+		s.storeMu.Lock()
+		defer s.storeMu.Unlock()
+		if err := s.operationErrorLocked("write"); err != nil {
+			return 0, err
+		}
+		if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
+			if err := s.rotateLocked(filesystemRotation()); err != nil {
+				return 0, err
+			}
+		}
+		return s.writeStreamLocked(p)
+	}
+	if err := s.operationError("write"); err != nil {
+		return 0, err
+	}
+	// Record writes recheck health and identity under storeMu in
+	// writeRecordLocked. Rotation therefore remains a separate protected phase.
 	if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
 		s.storeMu.Lock()
 		if err := s.operationErrorLocked("write"); err != nil {
@@ -176,21 +199,23 @@ func (s *Sink) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	if s.writeMode == WriteModeRecord {
-		return s.writeRecordLocked(p)
-	}
-	n, err := s.file.Write(p)
-	s.size += int64(n)
-	if err == nil && n < len(p) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		return n, pathError("write", s.path, err)
-	}
-	return n, nil
+	return s.writeRecordLocked(p)
 }
 
 func (s *Sink) writeDirectLocked(p []byte) (int, error) {
+	if s.writeMode == WriteModeStream {
+		s.storeMu.Lock()
+		defer s.storeMu.Unlock()
+		if err := s.operationErrorLocked("write"); err != nil {
+			return 0, err
+		}
+		if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
+			if err := s.rotateLocked(filesystemRotation()); err != nil {
+				return 0, err
+			}
+		}
+		return s.writeStreamLocked(p)
+	}
 	if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
 		s.storeMu.Lock()
 		if err := s.operationErrorLocked("write"); err != nil {
@@ -203,10 +228,7 @@ func (s *Sink) writeDirectLocked(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	if s.writeMode == WriteModeRecord {
-		return s.writeRecordLocked(p)
-	}
-	return s.writeStreamLocked(p)
+	return s.writeRecordLocked(p)
 }
 
 func (s *Sink) writeStreamLocked(p []byte) (int, error) {
@@ -344,10 +366,16 @@ func (s *Sink) syncAdmitted() error {
 	defer s.activeMu.Unlock()
 
 	if err := s.operationError("sync"); err != nil {
+		s.recordBlockedDelivery(err)
 		return err
 	}
 	if err := s.flushBufferLocked(); err != nil {
 		s.recordDeliveryFailure(err)
+		return err
+	}
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if err := s.operationErrorLocked("sync"); err != nil {
 		return err
 	}
 	if err := s.file.Sync(); err != nil {
@@ -415,6 +443,7 @@ func (s *Sink) Close() error {
 		s.buffer = nil
 		s.bufferEnds = nil
 		s.pendingPartial = false
+		s.deliveryDeadline = time.Time{}
 	}
 	if s.file != nil {
 		if err := s.file.Close(); err != nil {
@@ -478,6 +507,7 @@ func (s *Sink) validatePublishedActiveLocked(op string) error {
 func (s *Sink) failActiveLocked(op string, cause error) error {
 	if s.failure == nil {
 		s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
+		s.signalDeliveryTerminal()
 	}
 	return pathError(op, s.path, s.failure)
 }

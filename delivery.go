@@ -23,13 +23,19 @@ type DeliveryDiagnostics struct {
 	Last error
 }
 
+type deliveryTimerState struct {
+	pending  bool
+	terminal bool
+	deadline time.Time
+}
+
 func (s *Sink) startDeliveryTimer(delay time.Duration) {
 	if delay <= 0 {
 		return
 	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	control := make(chan bool, 1)
+	control := make(chan deliveryTimerState, 1)
 	s.lifeMu.Lock()
 	s.deliveryStop, s.deliveryDone, s.deliveryControl = stop, done, control
 	s.lifeMu.Unlock()
@@ -41,8 +47,8 @@ func runDeliveryTimer(
 	timers maintenanceTimerFactory,
 	stop <-chan struct{},
 	done chan<- struct{},
-	control <-chan bool,
-	run func() (pending, admitted, terminal bool),
+	control <-chan deliveryTimerState,
+	run func() (pending, admitted, terminal bool, deadline time.Time),
 ) {
 	defer close(done)
 	timer := timers(delay)
@@ -53,30 +59,44 @@ func runDeliveryTimer(
 		select {
 		case <-stop:
 			return
-		case pending := <-control:
-			if pending {
-				// A true notification is emitted only when a new batch becomes
-				// nonempty. It must rearm even if an earlier batch's timer is
-				// active: an intervening empty notification may have been
-				// coalesced away before this one arrived.
-				timer.reset(delay)
+		case state := <-control:
+			if state.terminal {
+				return
+			}
+			if state.pending {
+				deadline := state.deadline
+				if deadline.IsZero() {
+					deadline = time.Now().Add(delay)
+				}
+				resetDeliveryTimer(timer, deadline)
 				active = true
-			} else if !pending && active {
+			} else if active {
 				stopMaintenanceTimer(timer)
 				active = false
 			}
 		case <-timer.channel():
 			active = false
-			pending, admitted, terminal := run()
+			pending, admitted, terminal, deadline := run()
 			if !admitted || terminal {
 				return
 			}
 			if pending {
-				timer.reset(delay)
+				if deadline.IsZero() {
+					deadline = time.Now().Add(delay)
+				}
+				resetDeliveryTimer(timer, deadline)
 				active = true
 			}
 		}
 	}
+}
+
+func resetDeliveryTimer(timer maintenanceTimer, deadline time.Time) {
+	delay := time.Until(deadline)
+	if delay < 0 {
+		delay = 0
+	}
+	timer.reset(delay)
 }
 
 func stopMaintenanceTimer(timer maintenanceTimer) {
@@ -87,19 +107,44 @@ func stopMaintenanceTimer(timer maintenanceTimer) {
 	}
 }
 
+// signalDeliveryState requires activeMu. The deadline is authoritative state
+// owned by the active domain; this bounded channel only wakes the timer worker.
 func (s *Sink) signalDeliveryState(pending bool) {
 	if s.deliveryControl == nil {
 		return
 	}
+	state := deliveryTimerState{pending: pending}
+	if pending {
+		state.deadline = s.deliveryDeadline
+	}
 	select {
-	case s.deliveryControl <- pending:
+	case s.deliveryControl <- state:
 	default:
 		select {
 		case <-s.deliveryControl:
 		default:
 		}
 		select {
-		case s.deliveryControl <- pending:
+		case s.deliveryControl <- state:
+		default:
+		}
+	}
+}
+
+func (s *Sink) signalDeliveryTerminal() {
+	if s.deliveryControl == nil {
+		return
+	}
+	state := deliveryTimerState{terminal: true}
+	select {
+	case s.deliveryControl <- state:
+	default:
+		select {
+		case <-s.deliveryControl:
+		default:
+		}
+		select {
+		case s.deliveryControl <- state:
 		default:
 		}
 	}
@@ -107,20 +152,32 @@ func (s *Sink) signalDeliveryState(pending bool) {
 
 // runTimedDelivery admits a timer-triggered flush through the ordinary
 // lifecycle gate. Admission rejection during Close is not a delivery failure.
-func (s *Sink) runTimedDelivery() (pending, admitted, terminal bool) {
+func (s *Sink) runTimedDelivery() (pending, admitted, terminal bool, deadline time.Time) {
 	if err := s.admit("flush", false); err != nil {
-		return false, false, false
+		return false, false, false, time.Time{}
 	}
 	s.activeMu.Lock()
+	if len(s.buffer) == 0 {
+		s.activeMu.Unlock()
+		s.release(false)
+		return false, true, false, time.Time{}
+	}
+	if !s.deliveryDeadline.IsZero() && time.Now().Before(s.deliveryDeadline) {
+		deadline = s.deliveryDeadline
+		s.activeMu.Unlock()
+		s.release(false)
+		return true, true, false, deadline
+	}
 	err := s.flushBufferLocked()
 	pending = len(s.buffer) != 0
 	if err != nil {
 		s.recordDeliveryFailure(err)
 		terminal = errors.Is(err, ErrFailed)
 	}
+	deadline = s.deliveryDeadline
 	s.activeMu.Unlock()
 	s.release(false)
-	return pending, true, terminal
+	return pending, true, terminal, deadline
 }
 
 // Write has already admitted the operation and owns activeMu.
@@ -151,7 +208,15 @@ func (s *Sink) writeBufferedLocked(p []byte) (int, error) {
 			return s.writeDirectLocked(p)
 		}
 	}
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if err := s.operationErrorLocked("write"); err != nil {
+		return 0, err
+	}
 	wasEmpty := len(s.buffer) == 0
+	if wasEmpty && s.bufferPolicy.MaxDelay > 0 {
+		s.deliveryDeadline = time.Now().Add(s.bufferPolicy.MaxDelay)
+	}
 	s.appendBufferedUnit(p)
 	if wasEmpty {
 		s.signalDeliveryState(true)
@@ -201,6 +266,7 @@ func (s *Sink) Flush() error {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
 	if err := s.operationError("flush"); err != nil {
+		s.recordBlockedDelivery(err)
 		return err
 	}
 	if err := s.flushBufferLocked(); err != nil {
@@ -208,6 +274,15 @@ func (s *Sink) Flush() error {
 		return err
 	}
 	return nil
+}
+
+// recordBlockedDelivery requires activeMu. A request to flush accepted pending
+// units is observable even when terminal health prevents file access; a new
+// Write rejected before admission to the buffer is not a delivery attempt.
+func (s *Sink) recordBlockedDelivery(err error) {
+	if len(s.buffer) != 0 && errors.Is(err, ErrFailed) {
+		s.recordDeliveryFailure(err)
+	}
 }
 
 // flushBufferLocked requires activeMu. It groups complete Write units only
@@ -218,6 +293,7 @@ func (s *Sink) flushBufferLocked() error {
 	if len(s.buffer) == 0 {
 		s.deliveryFailed = false
 		s.pendingPartial = false
+		s.deliveryDeadline = time.Time{}
 		s.signalDeliveryState(false)
 		return nil
 	}
@@ -299,11 +375,12 @@ func (s *Sink) writeBufferedBatchLocked(end int) error {
 	preSize := s.size
 	var before fs.FileInfo
 	var err error
-	storeLocked := false
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if err := s.operationErrorLocked("flush"); err != nil {
+		return err
+	}
 	if s.writeMode == WriteModeRecord {
-		s.storeMu.Lock()
-		storeLocked = true
-		defer s.storeMu.Unlock()
 		before, err = s.verifyRollbackStateStoreLocked(preSize)
 		if err != nil {
 			return err
@@ -312,10 +389,7 @@ func (s *Sink) writeBufferedBatchLocked(end int) error {
 	n, writeErr := s.file.Write(s.buffer[:end])
 	if n < 0 || n > end {
 		cause := fmt.Errorf("invalid file write count %d for %d buffered bytes", n, end)
-		if storeLocked {
-			return s.failActiveLocked("flush", cause)
-		}
-		return s.failRecordWriteLocked(cause)
+		return s.failActiveLocked("flush", cause)
 	}
 	s.size += int64(n)
 	if writeErr == nil && n < end {
@@ -398,6 +472,7 @@ func (s *Sink) consumeBufferedPrefix(n int, partial bool) {
 	if len(s.buffer) == 0 {
 		s.bufferEnds = s.bufferEnds[:0]
 		s.pendingPartial = false
+		s.deliveryDeadline = time.Time{}
 		s.signalDeliveryState(false)
 	}
 }
@@ -412,7 +487,6 @@ func (s *Sink) DeliveryDiagnostics() DeliveryDiagnostics {
 
 func (s *Sink) recordDeliveryFailure(err error) {
 	s.lifeMu.Lock()
-	defer s.lifeMu.Unlock()
 	d := &s.deliveryDiagnostics
 	if d.Count == 0 {
 		d.First = err
@@ -421,4 +495,13 @@ func (s *Sink) recordDeliveryFailure(err error) {
 		d.Count++
 	}
 	d.Last = err
+	open := s.lifecycle == lifecycleOpen
+	s.lifeMu.Unlock()
+	if errors.Is(err, ErrFailed) {
+		s.signalDeliveryTerminal()
+	} else if open && s.bufferPolicy.MaxDelay > 0 && len(s.buffer) != 0 {
+		// A failed attempt starts one fixed-delay retry interval from completion.
+		s.deliveryDeadline = time.Now().Add(s.bufferPolicy.MaxDelay)
+		s.signalDeliveryState(true)
+	}
 }
