@@ -9,6 +9,7 @@ ASSET="$ASSET_DIR/mermaid-$MERMAID_VERSION.min.js"
 LOCK_DIR="$ASSET_DIR/.mermaid-runtime.lock"
 PROC_ROOT="/proc"
 PROCESS_INSPECTOR=""
+PS_USABLE=0
 PS_BIN="$(command -v ps 2>/dev/null || true)"
 if [[ -z "$PS_BIN" ]]; then
     for candidate in /bin/ps /usr/bin/ps; do
@@ -19,57 +20,62 @@ if [[ -z "$PS_BIN" ]]; then
     done
 fi
 
+parse_proc_stat() {
+    local content="$1" fields
+    [[ "$content" == *") "* ]] || return 1
+    fields="${content##*) }"
+    read -r PROC_STATE _ PROC_PGID _ <<<"$fields"
+    [[ -n "$PROC_STATE" && "$PROC_PGID" =~ ^[0-9]+$ ]]
+}
+
+read_proc_stat() {
+    local stat_path="$1" content
+    if ! content="$(<"$stat_path")"; then
+        return 1
+    fi
+    parse_proc_stat "$content"
+}
+
 if (($# == 0)); then
     echo "Usage: $0 command [arguments...]" >&2
     exit 2
 fi
 
-proc_stat_path=""
 if [[ -d "$PROC_ROOT" ]]; then
     for candidate in "$PROC_ROOT"/[0-9]*/stat; do
-        if [[ -r "$candidate" ]]; then
-            proc_stat_path="$candidate"
+        if [[ -r "$candidate" ]] && read_proc_stat "$candidate"; then
+            PROCESS_INSPECTOR="proc"
             break
         fi
     done
 fi
-if [[ -n "$proc_stat_path" ]]; then
-    IFS= read -r proc_probe <"$proc_stat_path" || proc_stat_path=""
-    if [[ -n "$proc_stat_path" ]]; then
-        proc_probe="${proc_probe##*) }"
-        read -r proc_state _ proc_group _ <<<"$proc_probe"
-        if [[ -n "$proc_state" && "$proc_group" =~ ^[0-9]+$ ]]; then
-            PROCESS_INSPECTOR="proc"
-        else
-            proc_stat_path=""
+
+if [[ -n "$PS_BIN" ]]; then
+    if ps_probe="$("$PS_BIN" -ax -o pid= -o pgid= -o stat= 2>/dev/null)"; then
+        probe_pid=""
+        probe_pgid=""
+        probe_state=""
+        while read -r listed_pid listed_pgid listed_state _; do
+            if [[ "$listed_pid" == "$$" ]]; then
+                probe_pid="$listed_pid"
+                probe_pgid="$listed_pgid"
+                probe_state="$listed_state"
+                break
+            fi
+        done <<<"$ps_probe"
+        if [[ "$probe_pid" == "$$" && "$probe_pgid" =~ ^[0-9]+$ && -n "$probe_state" ]]; then
+            PS_USABLE=1
         fi
     fi
 fi
+
 if [[ -z "$PROCESS_INSPECTOR" ]]; then
-    if [[ -z "$PS_BIN" ]]; then
-        echo "Cannot inspect owned process groups: neither a readable /proc nor ps is available." >&2
+    if ((PS_USABLE)); then
+        PROCESS_INSPECTOR="ps"
+    else
+        echo "Cannot inspect owned process groups: neither a readable /proc nor usable ps is available." >&2
         exit 1
     fi
-    ps_probe="$("$PS_BIN" -ax -o pid= -o pgid= -o stat= 2>/dev/null)" || {
-        echo "Cannot inspect owned process groups: ps cannot list process groups." >&2
-        exit 1
-    }
-    probe_pid=""
-    probe_pgid=""
-    probe_state=""
-    while read -r listed_pid listed_pgid listed_state _; do
-        if [[ "$listed_pid" == "$$" ]]; then
-            probe_pid="$listed_pid"
-            probe_pgid="$listed_pgid"
-            probe_state="$listed_state"
-            break
-        fi
-    done <<<"$ps_probe"
-    if [[ "$probe_pid" != "$$" || ! "$probe_pgid" =~ ^[0-9]+$ || -z "$probe_state" ]]; then
-        echo "Cannot inspect owned process groups: ps did not return a valid wrapper process entry." >&2
-        exit 1
-    fi
-    PROCESS_INSPECTOR="ps"
 fi
 
 mkdir -p "$ASSET_DIR"
@@ -87,7 +93,11 @@ child_pgid=""
 child_starting=0
 child_phase="idle"
 pending_signal_status=""
+preserve_staging=0
 cleanup() {
+    if ((preserve_staging)); then
+        return 0
+    fi
     if ((asset_owned)); then
         rm -f -- "$ASSET"
     fi
@@ -97,6 +107,12 @@ cleanup() {
     rmdir "$ASSET_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+preserve_staging_after_inspection_error() {
+    preserve_staging=1
+    printf 'Cannot verify that the owned process group has stopped; preserving Mermaid staging state at %s for manual recovery.\n' \
+        "$LOCK_DIR" >&2
+}
 
 forward_signal() {
     local status="$1"
@@ -117,7 +133,10 @@ forward_signal() {
     if [[ -n "$child_pgid" ]]; then
         kill -TERM -- "-$child_pgid" 2>/dev/null || true
         wait "$child_pid" 2>/dev/null || true
-        wait_for_process_group "$child_pgid"
+        if ! wait_for_process_group "$child_pgid"; then
+            preserve_staging_after_inspection_error
+            exit "$status"
+        fi
         child_pid=""
         child_pgid=""
     fi
@@ -126,56 +145,78 @@ forward_signal() {
 trap 'forward_signal 130' INT
 trap 'forward_signal 143' TERM
 
-process_group_snapshot() {
+process_group_snapshot_proc() {
     local pgid="$1"
-    local live=0 members="" stat_path fields state group pid process_list
-    if [[ "$PROCESS_INSPECTOR" == "proc" ]]; then
-        for stat_path in "$PROC_ROOT"/[0-9]*/stat; do
-            if [[ ! -r "$stat_path" ]]; then
-                [[ ! -e "$stat_path" ]] || return 1
-                continue
+    local live=0 members="" stat_path pid state group
+    for stat_path in "$PROC_ROOT"/[0-9]*/stat; do
+        if [[ ! -r "$stat_path" ]]; then
+            [[ ! -e "$stat_path" ]] || return 1
+            continue
+        fi
+        if ! read_proc_stat "$stat_path"; then
+            [[ ! -e "$stat_path" ]] || return 1
+            continue
+        fi
+        pid="${stat_path#"$PROC_ROOT"/}"
+        pid="${pid%%/*}"
+        state="$PROC_STATE"
+        group="$PROC_PGID"
+        [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+        if [[ "$group" == "$pgid" ]]; then
+            members+="$pid:$state"$'\n'
+            if [[ "$state" != Z && "$state" != X ]]; then
+                live=1
             fi
-            if ! IFS= read -r fields <"$stat_path"; then
-                [[ ! -e "$stat_path" ]] || return 1
-                continue
-            fi
-            pid="${stat_path#"$PROC_ROOT"/}"
-            pid="${pid%%/*}"
-            fields="${fields##*) }"
-            read -r state _ group _ <<<"$fields"
-            [[ "$pid" =~ ^[0-9]+$ && -n "$state" && "$group" =~ ^[0-9]+$ ]] || return 1
-            if [[ "$group" == "$pgid" ]]; then
-                members+="$pid:$state"$'\n'
-                if [[ "$state" != Z && "$state" != X ]]; then
-                    live=1
-                fi
-            fi
-        done
-    else
-        process_list="$("$PS_BIN" -ax -o pid= -o pgid= -o stat=)" || return 1
-        while read -r pid group state _; do
-            if [[ "$group" == "$pgid" ]]; then
-                members+="$pid:$state"$'\n'
-                if [[ "$state" != Z* && "$state" != X* ]]; then
-                    live=1
-                fi
-            fi
-        done <<<"$process_list"
-    fi
+        fi
+    done
     if [[ -n "$members" ]]; then
         members="$(printf '%s' "$members" | sort)"
     fi
     printf '%s\n%s' "$live" "$members"
 }
 
+process_group_snapshot_ps() {
+    local pgid="$1" live=0 members="" process_list pid group state
+    process_list="$("$PS_BIN" -ax -o pid= -o pgid= -o stat=)" || return 1
+    while read -r pid group state _; do
+        [[ -n "$pid$group$state" ]] || continue
+        [[ "$pid" =~ ^[0-9]+$ && "$group" =~ ^[0-9]+$ && -n "$state" ]] || return 1
+        if [[ "$group" == "$pgid" ]]; then
+            members+="$pid:$state"$'\n'
+            if [[ "$state" != Z* && "$state" != X* ]]; then
+                live=1
+            fi
+        fi
+    done <<<"$process_list"
+    if [[ -n "$members" ]]; then
+        members="$(printf '%s' "$members" | sort)"
+    fi
+    printf '%s\n%s' "$live" "$members"
+}
+
+process_group_snapshot() {
+    local pgid="$1" snapshot
+    if [[ "$PROCESS_INSPECTOR" == "proc" ]]; then
+        if snapshot="$(process_group_snapshot_proc "$pgid")"; then
+            printf '%s' "$snapshot"
+            return 0
+        fi
+        ((PS_USABLE)) || return 1
+    fi
+    process_group_snapshot_ps "$pgid"
+}
+
 wait_for_process_group() {
-    local pgid="$1" snapshot previous="" live
+    local pgid="$1" snapshot previous="" live scan_errors=0
     while :; do
         if ! snapshot="$(process_group_snapshot "$pgid")"; then
+            ((scan_errors += 1))
+            ((scan_errors < 3)) || return 1
             previous=""
             sleep 0.01
             continue
         fi
+        scan_errors=0
         live="${snapshot%%$'\n'*}"
         if [[ "$live" == 0 && "$snapshot" == "$previous" ]]; then
             return 0
@@ -186,17 +227,20 @@ wait_for_process_group() {
 }
 
 finish_process_group() {
-    local pgid="$1" snapshot previous="" live
+    local pgid="$1" snapshot previous="" live scan_errors=0
     while :; do
         if ! snapshot="$(process_group_snapshot "$pgid")"; then
+            ((scan_errors += 1))
+            ((scan_errors < 3)) || return 1
             previous=""
             sleep 0.01
             continue
         fi
+        scan_errors=0
         live="${snapshot%%$'\n'*}"
         if [[ "$live" != 0 ]]; then
             kill -TERM -- "-$pgid" 2>/dev/null || true
-            wait_for_process_group "$pgid"
+            wait_for_process_group "$pgid" || return 1
             return 0
         fi
         if [[ "$snapshot" == "$previous" ]]; then
@@ -224,7 +268,13 @@ run_child() {
     child_phase="running"
     wait "$child_pid" || status=$?
     child_phase="cleanup"
-    finish_process_group "$child_pgid"
+    if ! finish_process_group "$child_pgid"; then
+        preserve_staging_after_inspection_error
+        if [[ -n "$pending_signal_status" ]]; then
+            exit "$pending_signal_status"
+        fi
+        exit 1
+    fi
     child_pid=""
     child_pgid=""
     child_starting=0

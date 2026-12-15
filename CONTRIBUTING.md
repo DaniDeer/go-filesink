@@ -38,10 +38,14 @@ foreground-terminal ownership. Use it only for noninteractive commands that do
 not read from terminal input or depend on foreground job control.
 Descendants that detach into another process group or session cannot be tracked,
 and a child that does not stop on `TERM` keeps the lock until it exits or is
-externally stopped. On Linux the helper inspects `/proc`; on other supported
-hosts it uses the host `ps` command and verifies that it can list the wrapper
-before acquiring the staging lock. It refuses to start if neither inspector is
-usable. `SIGKILL`, host failure, or other abrupt termination can
+externally stopped. On Linux the helper inspects `/proc` and falls back to the
+validated `ps` process listing if a present proc entry cannot be read or
+parsed. On other supported hosts it uses the host `ps` command and verifies
+that it can list the wrapper before acquiring the staging lock. It refuses to
+start if neither inspector is usable. If both sources become unusable during
+cleanup, it exits with an error while preserving the lock and staged state for
+manual recovery; do not assume normal cleanup completed. `SIGKILL`, host
+failure, or other abrupt termination can
 still leave the staging lock, staged asset, or wrapper-owned `runtime-paths`
 file behind. Interruption can happen before the PID file or asset is created,
 so either may be absent. A missing file does not prove that the lock is stale.
