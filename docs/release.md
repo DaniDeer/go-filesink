@@ -174,7 +174,14 @@ and do not establish universal improvement. See the
 
 After the owner publishes the exact tag, repeat the disposable-consumer and
 distribution procedure below with `version=v0.3.0`; before then, retain the
-published v0.2.0 examples as historical evidence. Use the same TLS and
+published v0.2.0 examples as historical evidence. The public-API smoke program
+in this v0.3.0 subsection applies to the published v0.3.0 module and must not
+be run as a published-module check before that tag exists. The reusable
+procedure later in this page is version-generic and currently uses v0.2.0 as
+its example version. Run each version's program in its own fresh consumer
+module and temporary directory. Keep each cleanup trap active through that
+program's `go run .`; exiting its subshell removes only that procedure's
+module directory and cache. Use the same TLS and
 checksum settings, fresh external module directory and module cache, and
 `GOWORK=off`, `GOTOOLCHAIN=local`. Do not add a `replace` directive or a
 `,direct` fallback. Verify the exact selected version, `go mod verify`, module
@@ -323,7 +330,7 @@ func run() error {
 	}
 
 	managedWant := []byte("managed\n")
-	managed, err := filesink.OpenManaged(filesink.Config{Filename: "managed.log"}, time.Hour)
+	managed, err := filesink.OpenManaged(filesink.Config{Filename: "managed-v0.3.log"}, time.Hour)
 	if err != nil {
 		return err
 	}
@@ -336,7 +343,7 @@ func run() error {
 	if d := managed.MaintenanceDiagnostics(); d.Count != 0 || d.First != nil || d.Last != nil {
 		return fmt.Errorf("unexpected maintenance diagnostics after Close: %+v", d)
 	}
-	return checkFile("managed.log", managedWant)
+	return checkFile("managed-v0.3.log", managedWant)
 }
 
 func main() {

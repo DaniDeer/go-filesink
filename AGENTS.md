@@ -42,18 +42,17 @@ authorize changes to go-logx or go-filesink's public API.
   file delivery. Do not weaken safety checks to improve performance. Keep
   private benchmark datasets and security reproductions outside the repository.
 - An open research issue does not authorize implementation. Respect consumer
-  activation conditions. Do not defer an accepted defect as research. Public
-  API and architecture changes require owner approval. Follow the established
-  authorization boundaries for commits, pushes, merges, and releases; release
-  publication requires separate explicit owner approval. Do not modify
-  go-logx or hyperv-connect from standalone go-filesink work.
+  activation conditions. Do not defer an accepted defect as research. Obtain
+  owner approval before changing public APIs or architecture contracts,
+  modifying consumer repositories, publishing documentation, merging, or
+  creating a release tag or publication. Commits and pushes must follow the
+  task's authorization. Release publication always requires separate explicit
+  approval. Do not modify go-logx or hyperv-connect from standalone
+  go-filesink work.
 - For CI cache changes and data-handling constraints, follow
   [`.github/CI-CACHE.md`](.github/CI-CACHE.md). CI caches are dependencies, not
   qualification results; trusted-main population, unprivileged PR workflows,
   and complete verification on cache hits and misses are required.
-- Obtain owner approval before changing public API or architecture contracts,
-  modifying consumer repositories, publishing documentation, or creating a
-  tag or release. Release publication requires separate explicit approval.
-  Preserve attribution and license notices for added third-party material.
+- Preserve attribution and license notices for added third-party material.
 - Report exact revisions, files, executed checks, skips, findings, and
   remaining limitations. Do not claim native acceptance from cross-compilation.

@@ -107,11 +107,13 @@ cannot populate the default-branch cache. Cache limits and eviction behavior
 are documented at [GitHub Actions cache usage limits](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#usage-limits-and-eviction-policy).
 
 For a cache qualification run, inspect the `Restore/save canonical Nix store`
-logs for an exact-key hit or miss, restore/save duration, archive size, and
-whether Zensical is realized from the restored store. A relevant Nix-input
-change must produce a miss and a new exact key; a Go or Markdown-only change
-must hit the existing key. In all cases confirm that `Run canonical quality
-gate` executes all six gates.
+logs for an exact-key hit or miss, restore/save duration, and archive size.
+Inspect the later `Run canonical quality gate` logs for Nix realization and
+the Zensical invocation; the cache action runs before Zensical and cannot
+establish that the restored store supplied it. A relevant Nix-input change
+must produce a miss and a new exact key; a Go or Markdown-only change must hit
+the existing key. In all cases confirm that `Run canonical quality gate`
+executes all six gates.
 
 The measured empty-cache hosted baseline was workflow 49495707880, job
 152373052411, on commit `b0c450cc1c5cc7a40844a8722a9bbdf626d83a37`. The
@@ -154,20 +156,46 @@ future keys. The successful run took about 9m15s for the canonical job, with
 the six-gate command taking about 8m09s in this workflow log.
 
 This was a cold build and save, not a warm restore. It establishes first
-population and archive size only. Exact-key restore time, Zensical reuse after
-restore, and net CI time saved remain unmeasured. No cache-size optimization
-is justified by this single archive; first measure a warm main run against
-the cold baseline. The repository's configured cache budget remains
-unverified. Current GitHub documentation describes 10 GB as the default
+population and archive size only. The repository's configured cache budget
+remains unverified. Current GitHub documentation describes 10 GB as the default
 repository limit; user-owned repositories can configure up to 10 TB, while
 organization and enterprise maxima depend on their respective policies.
 Storage above the default is billable when used. See the [usage limits and eviction
 policy](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#usage-limits-and-eviction-policy).
 
-To collect the next trusted warm measurement, an owner can run the existing
-**CI** workflow manually from the `main` branch in GitHub Actions. In
-**Restore/save canonical Nix store**, verify the exact key above is restored,
-record restore duration and the realized Zensical path, and confirm the full
-six-gate command still executes. Compare total job duration with the cold
-workflow above. A pull request with unchanged Nix inputs can then confirm
-read-only restoration; it cannot save or replace the trusted-main archive.
+## Warm exact-key restore evidence
+
+PR #39 workflow [49519450279](https://github.com/DaniDeer/go-filesink/actions/runs/49519450279)
+ran on 2026-12-15. Its Canonical Quality Gate job
+[152454748231](https://github.com/DaniDeer/go-filesink/actions/runs/49519450279/job/152454748231)
+started at 10:31:39 UTC and completed at 10:33:31 UTC (112 seconds). The cache
+action log reported an exact primary-key hit for the key recorded above and
+restored a 1,591,729,578-byte archive successfully. This was a `pull_request`
+event; the workflow's `save` expression is false for that event, so the run
+could not populate the cache. The
+restore step ran from 10:31:50 to 10:32:22 UTC (32 seconds); the action's
+payload restoration itself ran from 10:31:52.2 to 10:32:20.5, approximately
+28.3 seconds. This is a read-only pull-request restore, not a cache
+population.
+
+The later canonical quality gate log, not the cache action log, evaluates
+`zensical-0.1.6` and runs the strict clean Zensical documentation gate. No
+Zensical derivation rebuild was observed in that log. The six canonical gates
+completed in 46 seconds with 90.3% statement coverage. Native and Windows
+vulnerability checks reported no findings. The overall 112-second job was
+about 83% shorter than the 657-second cold canonical job above in these two
+observed runs. This is a single-run comparison, not a statistical estimate.
+
+The PR evidence qualifies exact-key restoration and successful verification
+on a cache hit. It does not qualify a warm trusted-main save/run, cache
+invalidation after Nix input changes, or behavior at configured cache-budget
+limits. Do not change the cache design or create artificial Nix changes solely
+to force invalidation before release. Defer optional size optimization until
+additional trusted-run measurements justify it.
+
+Manually dispatching the **CI** workflow on `main` also schedules the Pages
+deployment job. If the checks pass and that revision remains current, the run
+can publish the generated documentation site. Obtain owner approval before
+starting such a manual main run when publication is not already authorized.
+A pull request run can confirm read-only restoration, but cannot save or
+replace the trusted-main archive.
