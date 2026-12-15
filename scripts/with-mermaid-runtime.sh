@@ -22,27 +22,67 @@ fi
 printf '%s\n' "$$" >"$LOCK_DIR/pid"
 
 asset_owned=0
+runtime_output="$LOCK_DIR/runtime-paths"
+child_pid=""
+child_starting=0
+pending_signal_status=""
 cleanup() {
     if ((asset_owned)); then
         rm -f -- "$ASSET"
     fi
+    rm -f -- "$runtime_output"
     rm -f -- "$LOCK_DIR/pid"
     rmdir "$LOCK_DIR"
     rmdir "$ASSET_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+
+forward_signal() {
+    local status="$1"
+    if [[ -z "$child_pid" && "$child_starting" == 1 ]]; then
+        if [[ -z "$pending_signal_status" ]]; then
+            pending_signal_status="$status"
+        fi
+        return
+    fi
+
+    trap '' INT TERM
+    if [[ -n "$child_pid" ]]; then
+        kill -TERM "$child_pid" 2>/dev/null || true
+        wait "$child_pid" 2>/dev/null || true
+        child_pid=""
+    fi
+    exit "$status"
+}
+trap 'forward_signal 130' INT
+trap 'forward_signal 143' TERM
+
+run_child() {
+    local status=0
+    child_starting=1
+    "$@" &
+    child_pid=$!
+    child_starting=0
+
+    if [[ -n "$pending_signal_status" ]]; then
+        forward_signal "$pending_signal_status"
+    fi
+
+    wait "$child_pid" || status=$?
+    child_pid=""
+    return "$status"
+}
 
 if [[ -e "$ASSET" || -L "$ASSET" ]]; then
     echo "Refusing to overwrite existing documentation asset: $ASSET" >&2
     exit 1
 fi
 
-runtime="$(nix build --no-update-lock-file --no-link --print-out-paths \
-    "path:$ROOT#mermaid-runtime")"
+run_child nix build --no-update-lock-file --no-link --print-out-paths \
+    "path:$ROOT#mermaid-runtime" >"$runtime_output"
+runtime="$(<"$runtime_output")"
 
 asset_owned=1
 install -m 0644 "$runtime/share/mermaid/mermaid-$MERMAID_VERSION.min.js" "$ASSET"
 
-"$@"
+run_child "$@"

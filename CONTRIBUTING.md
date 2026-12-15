@@ -28,11 +28,14 @@ pinned Mermaid runtime for the lifetime of the preview and removes it when the
 server exits. The strict production build uses the same helper through
 `scripts/verify-documentation.sh` and is part of the canonical documentation
 gate. The helper uses an exclusive directory lock to serialize concurrent
-preview and build commands. Forced termination can leave both the staging lock
-and the staged Mermaid asset behind. It can also interrupt staging before the
-PID file or asset is created, so either may be absent. A missing file does not
-prove that the lock is stale. Inspect the remaining entries without changing
-them, then establish that no active process owns or uses the staging state:
+preview and build commands. On `INT` or `TERM`, the helper forwards termination
+to its active Nix build or documentation command and waits for that child before
+its exit cleanup removes the staged asset and releases the lock. `SIGKILL`, host
+failure, or other abrupt termination can still leave both the staging lock and
+the staged Mermaid asset behind. Interruption can also happen before the PID
+file or asset is created, so either may be absent. A missing file does not prove
+that the lock is stale. Inspect the remaining entries without changing them,
+then establish that no active process owns or uses the staging state:
 
 1. Use the platform process listing to check for the wrapper and checkout path,
    and for any preview, build, or renderer process for this checkout that could

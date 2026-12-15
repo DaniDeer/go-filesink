@@ -5,11 +5,40 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 TASK_TMP="$(mktemp -d)"
 FIRST_PID=""
+TERM_WRAPPER_PID=""
+TERM_CHILD_PID=""
+TERM_ALLOW_EXIT=""
+
+kill_owned_fixture() {
+    local signal="$1"
+    local pid="$2"
+    [[ -n "$pid" ]] || return 0
+    local command
+    command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    if [[ "$command" == *"$TASK_TMP"* ]]; then
+        kill -"$signal" "$pid" 2>/dev/null || true
+    fi
+}
 
 cleanup() {
     touch "$TASK_TMP/release-build" "$TASK_TMP/release-command"
+    if [[ -n "$TERM_ALLOW_EXIT" ]]; then
+        touch "$TERM_ALLOW_EXIT"
+    fi
+    if [[ -n "$TERM_WRAPPER_PID" ]]; then
+        kill -TERM "$TERM_WRAPPER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$TERM_CHILD_PID" ]]; then
+        kill_owned_fixture TERM "$TERM_CHILD_PID"
+    fi
     if [[ -n "$FIRST_PID" ]]; then
         wait "$FIRST_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$TERM_WRAPPER_PID" ]]; then
+        wait "$TERM_WRAPPER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$TERM_CHILD_PID" ]]; then
+        kill_owned_fixture KILL "$TERM_CHILD_PID"
     fi
     rm -rf -- "$TASK_TMP"
 }
@@ -88,4 +117,142 @@ FIRST_PID=""
 test ! -e "$MERMAID_TEST_ASSET"
 test ! -e "$TASK_TMP/repo/docs/assets/javascripts/.mermaid-runtime.lock"
 
-echo "Exclusive Mermaid runtime staging regression passed."
+wait_for_exit() {
+    local path="$1"
+    local attempts=0
+    while [[ -e "$path" ]] && ((attempts < 1000)); do
+        ((attempts += 1))
+        sleep 0.01
+    done
+    if [[ -e "$path" ]]; then
+        kill -KILL "$TERM_WRAPPER_PID" 2>/dev/null || true
+        kill_owned_fixture KILL "$TERM_CHILD_PID"
+        wait "$TERM_WRAPPER_PID" 2>/dev/null || true
+        TERM_WRAPPER_PID=""
+        echo "Timed out waiting for cleanup of $path." >&2
+        return 1
+    fi
+}
+
+test_termination_cleanup() {
+    local phase="$1"
+    local phase_tmp="$TASK_TMP/termination-$phase"
+    mkdir -p "$phase_tmp/repo/scripts" "$phase_tmp/runtime/share/mermaid" \
+        "$phase_tmp/bin"
+    cp "$ROOT/scripts/with-mermaid-runtime.sh" "$phase_tmp/repo/scripts/"
+    printf '%s\n' 'termination fixture runtime' \
+        >"$phase_tmp/runtime/share/mermaid/mermaid-12.4.1.min.js"
+
+    cat >"$phase_tmp/bin/nix" <<'FAKE_NIX'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$MERMAID_TEST_PHASE" == "build" ]]; then
+    stop_on_term() {
+        touch "$MERMAID_TEST_TERM_RECEIVED"
+        while [[ ! -e "$MERMAID_TEST_ALLOW_EXIT" ]]; do sleep 0.01; done
+        touch "$MERMAID_TEST_CHILD_STOPPED"
+        exit 0
+    }
+    trap stop_on_term TERM
+    printf '%s\n' "$$" >"$MERMAID_TEST_CHILD_PID"
+    touch "$MERMAID_TEST_CHILD_STARTED"
+    while :; do sleep 0.01; done
+fi
+printf '%s\n' "$MERMAID_TEST_RUNTIME"
+FAKE_NIX
+    chmod +x "$phase_tmp/bin/nix"
+
+    cat >"$phase_tmp/hold-command.sh" <<'HOLD_COMMAND'
+#!/usr/bin/env bash
+set -euo pipefail
+stop_on_term() {
+    touch "$MERMAID_TEST_TERM_RECEIVED"
+    while [[ ! -e "$MERMAID_TEST_ALLOW_EXIT" ]]; do sleep 0.01; done
+    touch "$MERMAID_TEST_CHILD_STOPPED"
+    exit 0
+}
+trap stop_on_term TERM
+printf '%s\n' "$$" >"$MERMAID_TEST_CHILD_PID"
+touch "$MERMAID_TEST_CHILD_STARTED"
+while :; do sleep 0.01; done
+HOLD_COMMAND
+    chmod +x "$phase_tmp/hold-command.sh"
+
+    export MERMAID_TEST_PHASE="$phase"
+    export MERMAID_TEST_CHILD_PID="$phase_tmp/child.pid"
+    export MERMAID_TEST_CHILD_STARTED="$phase_tmp/child-started"
+    export MERMAID_TEST_CHILD_STOPPED="$phase_tmp/child-stopped"
+    export MERMAID_TEST_TERM_RECEIVED="$phase_tmp/term-received"
+    TERM_ALLOW_EXIT="$phase_tmp/allow-exit"
+    export MERMAID_TEST_ALLOW_EXIT="$TERM_ALLOW_EXIT"
+    export MERMAID_TEST_RUNTIME="$phase_tmp/runtime"
+    if [[ "$phase" == "command" ]]; then
+        PATH="$phase_tmp/bin:$PATH" \
+            "$phase_tmp/repo/scripts/with-mermaid-runtime.sh" \
+            "$phase_tmp/hold-command.sh" &
+    else
+        PATH="$phase_tmp/bin:$PATH" \
+            "$phase_tmp/repo/scripts/with-mermaid-runtime.sh" true &
+    fi
+    TERM_WRAPPER_PID=$!
+    wait_for "$MERMAID_TEST_CHILD_STARTED"
+    TERM_CHILD_PID="$(<"$MERMAID_TEST_CHILD_PID")"
+    if [[ "$phase" == "command" ]]; then
+        test -s "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    else
+        test ! -e "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    fi
+
+    kill -TERM "$TERM_WRAPPER_PID"
+    wait_for "$MERMAID_TEST_TERM_RECEIVED"
+    test -d "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+    if [[ "$phase" == "command" ]]; then
+        test -s "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    fi
+    touch "$TERM_ALLOW_EXIT"
+    wait_for_exit "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+    local status=0
+    wait "$TERM_WRAPPER_PID" || status=$?
+    TERM_WRAPPER_PID=""
+    test "$status" -eq 143
+    test -e "$MERMAID_TEST_CHILD_STOPPED"
+    if kill -0 "$TERM_CHILD_PID" 2>/dev/null; then
+        echo "The terminated wrapper left child $TERM_CHILD_PID running." >&2
+        return 1
+    fi
+    test ! -e "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+    if [[ "$phase" == "command" ]]; then
+        test ! -e "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    fi
+    TERM_CHILD_PID=""
+}
+
+test_termination_cleanup build
+test_termination_cleanup command
+
+test_command_exit_status() {
+    local phase_tmp="$TASK_TMP/command-status"
+    mkdir -p "$phase_tmp/repo/scripts" "$phase_tmp/runtime/share/mermaid" \
+        "$phase_tmp/bin"
+    cp "$ROOT/scripts/with-mermaid-runtime.sh" "$phase_tmp/repo/scripts/"
+    printf '%s\n' 'status fixture runtime' \
+        >"$phase_tmp/runtime/share/mermaid/mermaid-12.4.1.min.js"
+    cat >"$phase_tmp/bin/nix" <<'FAKE_NIX'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$MERMAID_TEST_RUNTIME"
+FAKE_NIX
+    chmod +x "$phase_tmp/bin/nix"
+    export MERMAID_TEST_RUNTIME="$phase_tmp/runtime"
+
+    local status=0
+    PATH="$phase_tmp/bin:$PATH" \
+        "$phase_tmp/repo/scripts/with-mermaid-runtime.sh" \
+        bash -c 'exit 37' || status=$?
+    test "$status" -eq 37
+    test ! -e "$phase_tmp/repo/docs/assets/javascripts/mermaid-12.4.1.min.js"
+    test ! -e "$phase_tmp/repo/docs/assets/javascripts/.mermaid-runtime.lock"
+}
+test_command_exit_status
+
+echo "Mermaid runtime ownership, signal, and exit-status regressions passed."
