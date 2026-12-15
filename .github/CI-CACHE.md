@@ -17,13 +17,44 @@ to an older or partially compatible store.
 
 ## Trust and lifecycle
 
-The action restores and saves `/nix`, including the Nix store database. It
-does not cache coverage, generated sites, test results, credentials, or other
-job output. Only successful `push` and `workflow_dispatch` runs on `main` save
-a cache. Pull request workflows may restore the exact default-branch cache,
-but cannot populate it. GitHub's cache reference scoping remains in force; the
-workflow does not use `pull_request_target`, expand token permissions, or
-override cache boundaries.
+The action directly restores and saves `/nix`, including the Nix store
+database. It does not directly cache workspace paths such as `dist/coverage`
+or `site`. The CI workflow separately uploads coverage and Pages artifacts;
+those uploads are not Nix-cache entries.
+
+Some local Nix commands use `path:$ROOT` as a flake input. Nix snapshots that
+source tree into `/nix/store`; these snapshots can include ignored generated
+files present when each command evaluates the path. This was verified on the
+mounted checkout: an inspected snapshot included `dist/coverage` and the
+generated `site` even though both are in `.gitignore`. Its NAR size was
+11.4 MiB. The documentation gate evaluates `path:$ROOT#zensical` after the
+test gate has generated coverage, and evaluates `path:$ROOT#mermaid-runtime`
+around runtime staging and site generation. Thus generated coverage, site
+files, and staged or rendered Mermaid assets may be present indirectly in
+cached store snapshots.
+
+This does not turn cached outputs into evidence: every CI run still executes
+the race-enabled tests, regenerates coverage, performs the clean strict site
+build, and validates the Mermaid runtime. These are qualification results and
+must be regenerated on every run. The measured 11.4 MiB snapshot is small
+compared with the approximately 1.84 GB NAR toolchain closure, but other
+snapshots can reflect different workspace states and their aggregate and
+compressed cache cost are not measured yet. Defer source filtering or other
+cache-size optimization until the first trusted cache archive is measured.
+
+The inspected CI checkout is a clean checkout of this public repository; the
+observed generated files are derived from public source and contain no known
+secrets. However, a local `path:` snapshot can include other untracked or
+ignored workspace files admitted by Nix's source filter. Do not materialize
+credentials or sensitive configuration in the repository workspace before
+these path evaluations. Treat the trusted-main Nix cache as potentially
+readable by pull request runs and keep its contents non-sensitive.
+
+Only successful `push` and `workflow_dispatch` runs on `main` save a cache.
+Pull request workflows may restore the exact default-branch cache, but cannot
+populate it. GitHub's cache reference scoping remains in force; the workflow
+does not use `pull_request_target`, expand token permissions, or override
+cache boundaries.
 
 The cache action step is optional: cache-service errors are visible in its
 logs, but do not prevent the regular Nix command from running. The canonical
@@ -36,11 +67,17 @@ toolchain closure measured from the locked flake was about 1.84 GB of NAR
 content; the Zensical closure was about 277 MiB, with shared dependencies
 between outputs. NAR size is not the uploaded archive size. The action may
 include other reachable or unrooted paths under `/nix`, so the actual saved
-archive size must be read from its first trusted save. GitHub documents a
-10-GB repository cache budget with least-recently-used eviction. The exact-key,
-single-platform design keeps cache variants limited to relevant environment
-changes; the service enforces the repository-wide storage ceiling. There is
-no action-driven cache purging or garbage collection of required Nix paths.
+archive size must be read from its first trusted save. GitHub's current
+documentation states a default cache limit of 10 GB per repository. That
+limit can be increased: user-owned repositories can configure up to 10 TB;
+for organization-owned repositories, the maximum is set by organization or
+enterprise policy. Usage above the default is billable. Inactive caches are
+removed after seven days; when configured capacity is reached, GitHub evicts
+least-recently-used caches. Billing budgets can also make cache storage
+read-only when exceeded. The repository's configured cache limit and billing
+budget were not independently verified. The exact-key, single-platform design
+limits relevant variants; no action-driven purging or Nix garbage collection
+is configured.
 
 ## Scope decisions
 
@@ -66,7 +103,9 @@ cost.
 The PR workflow validates the cache-miss path while preserving all canonical
 checks. A cache-service outage is not synthetically induced; the action step
 is configured as optional so the normal Nix verification can proceed. The PR
-cannot populate the default-branch cache.
+cannot populate the default-branch cache. Cache limits and eviction behavior
+are documented at [GitHub Actions cache usage limits](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#usage-limits-and-eviction-policy).
+
 After this change is merged, a successful `main` push or manually dispatched
 `main` run saves the cache after quality verification. Run the same workflow
 again on `main`, then on a PR with unchanged Nix inputs, and inspect the
