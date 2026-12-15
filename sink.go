@@ -29,6 +29,7 @@ type Sink struct {
 	maintenanceDiagnostics MaintenanceDiagnostics
 	deliveryDiagnostics    DeliveryDiagnostics
 	deliveryStop           chan struct{}
+	deliveryStopOnce       sync.Once
 	deliveryDone           chan struct{}
 	deliveryControl        chan deliveryTimerState
 	deliveryDeadline       time.Time
@@ -167,39 +168,7 @@ func (s *Sink) Write(p []byte) (int, error) {
 		}
 		return s.writeBufferedLocked(p)
 	}
-	if s.writeMode == WriteModeStream {
-		// Serialize the health check and append against store-only maintenance
-		// transitions. Maintenance still releases storeMu during archive streams.
-		s.storeMu.Lock()
-		defer s.storeMu.Unlock()
-		if err := s.operationErrorLocked("write"); err != nil {
-			return 0, err
-		}
-		if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
-			if err := s.rotateLocked(filesystemRotation()); err != nil {
-				return 0, err
-			}
-		}
-		return s.writeStreamLocked(p)
-	}
-	if err := s.operationError("write"); err != nil {
-		return 0, err
-	}
-	// Record writes recheck health and identity under storeMu in
-	// writeRecordLocked. Rotation therefore remains a separate protected phase.
-	if s.maxBytes > 0 && s.size > 0 && int64(len(p)) > s.maxBytes-s.size {
-		s.storeMu.Lock()
-		if err := s.operationErrorLocked("write"); err != nil {
-			s.storeMu.Unlock()
-			return 0, err
-		}
-		err := s.rotateLocked(filesystemRotation())
-		s.storeMu.Unlock()
-		if err != nil {
-			return 0, err
-		}
-	}
-	return s.writeRecordLocked(p)
+	return s.writeDirectLocked(p)
 }
 
 func (s *Sink) writeDirectLocked(p []byte) (int, error) {
@@ -420,7 +389,7 @@ func (s *Sink) Close() error {
 		<-done
 	}
 	if deliveryStop != nil {
-		close(deliveryStop)
+		s.stopDeliveryWorker()
 		<-deliveryDone
 	}
 	s.lifeMu.Lock()
@@ -507,7 +476,7 @@ func (s *Sink) validatePublishedActiveLocked(op string) error {
 func (s *Sink) failActiveLocked(op string, cause error) error {
 	if s.failure == nil {
 		s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
-		s.signalDeliveryTerminal()
+		s.stopDeliveryWorker()
 	}
 	return pathError(op, s.path, s.failure)
 }

@@ -25,7 +25,6 @@ type DeliveryDiagnostics struct {
 
 type deliveryTimerState struct {
 	pending  bool
-	terminal bool
 	deadline time.Time
 }
 
@@ -60,9 +59,6 @@ func runDeliveryTimer(
 		case <-stop:
 			return
 		case state := <-control:
-			if state.terminal {
-				return
-			}
 			if state.pending {
 				deadline := state.deadline
 				if deadline.IsZero() {
@@ -131,23 +127,14 @@ func (s *Sink) signalDeliveryState(pending bool) {
 	}
 }
 
-func (s *Sink) signalDeliveryTerminal() {
-	if s.deliveryControl == nil {
+// stopDeliveryWorker is a persistent one-way signal separate from the
+// replaceable, coalesced pending-state notifications. Terminal failure and
+// Close may both request it; sync.Once gives the worker one shared stop path.
+func (s *Sink) stopDeliveryWorker() {
+	if s.deliveryStop == nil {
 		return
 	}
-	state := deliveryTimerState{terminal: true}
-	select {
-	case s.deliveryControl <- state:
-	default:
-		select {
-		case <-s.deliveryControl:
-		default:
-		}
-		select {
-		case s.deliveryControl <- state:
-		default:
-		}
-	}
+	s.deliveryStopOnce.Do(func() { close(s.deliveryStop) })
 }
 
 // runTimedDelivery admits a timer-triggered flush through the ordinary
@@ -498,7 +485,7 @@ func (s *Sink) recordDeliveryFailure(err error) {
 	open := s.lifecycle == lifecycleOpen
 	s.lifeMu.Unlock()
 	if errors.Is(err, ErrFailed) {
-		s.signalDeliveryTerminal()
+		s.stopDeliveryWorker()
 	} else if open && s.bufferPolicy.MaxDelay > 0 && len(s.buffer) != 0 {
 		// A failed attempt starts one fixed-delay retry interval from completion.
 		s.deliveryDeadline = time.Now().Add(s.bufferPolicy.MaxDelay)

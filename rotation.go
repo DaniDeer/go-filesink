@@ -121,6 +121,7 @@ func (s *Sink) rotateLocked(ops rotationOps) error {
 func (s *Sink) failRotation(cause error) error {
 	if s.failure == nil {
 		s.failure = fmt.Errorf("%w: %w", ErrFailed, cause)
+		s.stopDeliveryWorker()
 	}
 	return s.failure
 }

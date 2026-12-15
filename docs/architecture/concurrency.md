@@ -59,7 +59,9 @@ adds one instance-local timer that admits a normal flush operation. It is not
 the maintenance timer and does not poll the filesystem. Capacity-triggered,
 explicit, timed, `Sync`, `Rotate`, and final `Close` delivery all use the same
 active-file append path. `Maintain` does not flush. Delivery errors are
-recorded separately from maintenance diagnostics.
+recorded separately from maintenance diagnostics. Terminal failure and `Close`
+stop the delivery worker through a separate one-way signal; ordinary coalesced
+pending-state notifications cannot erase it.
 
 In `WriteModeRecord`, `activeMu` remains held while the sink acquires `storeMu`
 and keeps both through active identity/size verification, the single file

@@ -138,8 +138,8 @@ are copied before returning, preserving caller slice reuse and each Write
 boundary. `Buffer.MaxDelay` optionally adds a separate per-sink delivery timer;
 it is a scheduling objective, not a deadline. Use `MaxDelay: 0` only when
 explicit flushing or another operation is an acceptable delivery schedule.
-An individual unit larger than the capacity bypasses the buffer and uses the
-file API's accepted-prefix result.
+An individual unit larger than the capacity bypasses the buffer and keeps the
+selected write mode's count semantics.
 
 | Candidate field | Zero value | Unit and effect |
 | --- | --- | --- |

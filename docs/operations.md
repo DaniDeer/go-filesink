@@ -80,8 +80,10 @@ new deadline, even if the worker has not processed an earlier empty-state
 notification. Timer notifications are coalesced wakeups; the active-domain
 deadline is authoritative. A failed timed attempt schedules one retry after a
 fixed delay from that attempt's completion. Explicit delivery operations may
-also retry pending bytes. Terminal `ErrFailed` stops the timer worker. A
-delayed timer or lock wait can exceed the requested interval. With
+also retry pending bytes. Terminal `ErrFailed` and `Close` stop the worker
+through a separate one-way signal that cannot be overwritten by coalesced
+pending-state updates. A delayed timer or lock wait can exceed the requested
+interval. With
 `MaxDelay == 0`, low-volume data can remain pending until `Flush`, `Sync`,
 `Rotate`, a capacity flush, or `Close`.
 

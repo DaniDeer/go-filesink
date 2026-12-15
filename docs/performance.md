@@ -253,29 +253,50 @@ outliers; these are descriptive medians and ranges, not significance tests.
 
 The paired compatibility measurements were run in each exact source checkout
 with the same `delivery_compat_benchmark_test.go` file and alternating
-candidate/baseline rounds. The two values of `GOMAXPROCS` were run separately:
+candidate/baseline rounds. Prepare detached checkouts and place the common
+harness into the v0.2.0 checkout:
 
 ```sh
-GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
-  -bench '^(BenchmarkCompatDelivery|BenchmarkCompatConcurrentDirect|BenchmarkCompatJSONDirect)$' \
-  -benchmem -count=5 -benchtime=10000x .
+git worktree add --detach /tmp/go-filesink-v020 f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d
+git worktree add --detach /tmp/go-filesink-e07 13b71a748d5cfb8ba525e8b818d4c2123c816e86
+cp /tmp/go-filesink-e07/delivery_compat_benchmark_test.go /tmp/go-filesink-v020/
 ```
 
-The candidate-only delivery, JSON, rotation, and `BenchmarkFilesink` paths
-used:
+Run one 10,000-operation sample per invocation, alternating candidate then
+baseline for five rounds at each `GOMAXPROCS` value:
 
 ```sh
-GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
-  -bench '^(BenchmarkDeliveryPaths|BenchmarkDeliveryConcurrent|BenchmarkJSONDeliveryPaths|BenchmarkSegmentAwareRotation|BenchmarkFilesink)$' \
-  -benchmem -count=5 -benchtime=10000x .
+for procs in 1 2; do
+  for round in 1 2 3 4 5; do
+    for checkout in /tmp/go-filesink-e07 /tmp/go-filesink-v020; do
+      (cd "$checkout" && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS="$procs" \
+        go test -run '^$' \
+        -bench '^(BenchmarkCompatDelivery|BenchmarkCompatConcurrentDirect|BenchmarkCompatJSONDirect)$' \
+        -benchmem -count=1 -benchtime=10000x .)
+    done
+  done
+done
+```
+
+Candidate-only delivery, JSON, rotation, and `BenchmarkFilesink` paths used
+five 10,000-operation runs at each `GOMAXPROCS` value:
+
+```sh
+for procs in 1 2; do
+  (cd /tmp/go-filesink-e07 && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS="$procs" \
+    go test -run '^$' \
+    -bench '^(BenchmarkDeliveryPaths|BenchmarkDeliveryConcurrent|BenchmarkJSONDeliveryPaths|BenchmarkSegmentAwareRotation|BenchmarkFilesink)$' \
+    -benchmem -count=5 -benchtime=10000x .)
+done
 ```
 
 The in-memory partial-compaction case used five 100-drain repetitions at
 `GOMAXPROCS=1`:
 
 ```sh
-GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
-  -bench '^BenchmarkPartialBufferCompaction$' -benchmem -count=5 -benchtime=100x .
+(cd /tmp/go-filesink-e07 && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 \
+  go test -run '^$' -bench '^BenchmarkPartialBufferCompaction$' \
+  -benchmem -count=5 -benchtime=100x .)
 ```
 
 ### Paired direct writes and JSON delivery
