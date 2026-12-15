@@ -71,6 +71,65 @@ func TestWriteCompletesWhileCompressionStreamIsBlocked(t *testing.T) {
 	assertContents(t, dir, "active", "active bytesconcurrent-active-write")
 }
 
+func TestBufferedWriteAndFlushProgressWhileCompressionStreamingBlocked(t *testing.T) {
+	sink, dir, root := retentionFixture(t, RetentionPolicy{})
+	sink.gzip = true
+	sink.bufferPolicy = BufferPolicy{MaxBytes: 64}
+	payload := bytes.Repeat([]byte("compressible-record-"), 1024)
+	segment := retentionSegment(t, root, 1, time.Now(), map[string]string{rawArchive: string(payload)})
+	ops := filesystemCompression()
+	newWriter := ops.newWriter
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	openStream := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(openStream)
+	ops.newWriter = func(dest io.Writer) io.WriteCloser {
+		return &blockedCompressionWriter{WriteCloser: newWriter(dest), entered: entered, release: release, writeBeforeBlock: true}
+	}
+
+	maintainDone := startAdmittedMaintain(t, sink, ops)
+	awaitSignal(t, entered)
+	const record = "buffered-active-record"
+	writeDone := make(chan error, 1)
+	go func() {
+		n, err := sink.Write([]byte(record))
+		if err == nil && n != len(record) {
+			err = io.ErrShortWrite
+		}
+		writeDone <- err
+	}()
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			t.Fatalf("buffered Write during compression = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("buffered Write remained blocked during compression streaming")
+	}
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- sink.Flush() }()
+	select {
+	case err := <-flushDone:
+		if err != nil {
+			t.Fatalf("Flush during compression = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("buffer delivery remained blocked during compression streaming")
+	}
+
+	openStream()
+	select {
+	case err := <-maintainDone:
+		if err != nil {
+			t.Fatalf("Maintain = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Maintain did not finish after releasing the stream")
+	}
+	assertDecoded(t, segment, payload)
+	assertContents(t, dir, "active", "active bytes"+record)
+}
+
 type blockedCompressionWriter struct {
 	io.WriteCloser
 	entered          chan struct{}

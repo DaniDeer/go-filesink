@@ -2,6 +2,7 @@ package filesink
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -148,6 +149,32 @@ func BenchmarkSegmentAwareRotation(b *testing.B) {
 			if len(sizes) > 0 {
 				b.ReportMetric(float64(len(sizes))/float64(b.N), "segments/op")
 				b.ReportMetric(100*float64(stored)/(float64(len(sizes))*threshold), "segment-fill-%")
+			}
+		})
+	}
+}
+
+// BenchmarkPartialBufferCompaction isolates the bounded but potentially
+// quadratic work when a pending batch is consumed one byte at a time. This is
+// a fault-path upper bound, not a normal successful-write workload.
+func BenchmarkPartialBufferCompaction(b *testing.B) {
+	for _, units := range []int{128, 1024, 8192} {
+		b.Run(fmt.Sprintf("%dOneByteUnits", units), func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(units))
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				sink := Sink{
+					buffer:     bytes.Repeat([]byte{'x'}, units),
+					bufferEnds: make([]int, units),
+				}
+				for j := range sink.bufferEnds {
+					sink.bufferEnds[j] = j + 1
+				}
+				b.StartTimer()
+				for len(sink.buffer) != 0 {
+					sink.consumeBufferedPrefix(1, false)
+				}
 			}
 		})
 	}

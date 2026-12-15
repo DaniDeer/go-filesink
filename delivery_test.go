@@ -184,6 +184,50 @@ func TestBufferedPartialUnitSurvivesZeroByteRetryInSameSegment(t *testing.T) {
 	assertContents(t, dir, "active", string(unit))
 }
 
+func TestBufferedStreamPartialOversizedUnitStaysInItsOriginalSegment(t *testing.T) {
+	dir := testDir(t)
+	path := filepath.Join(dir, "active")
+	sink, err := Open(Config{Filename: path, MaxBytes: 5, Buffer: BufferPolicy{MaxBytes: 16}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sink.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fault := errors.New("partial oversized buffered unit")
+	sink.activeMu.Lock()
+	file := sink.file
+	sink.file = &sequenceWriteActiveFile{activeFile: file, counts: []int{3, 0}, err: fault}
+	sink.activeMu.Unlock()
+	unit := []byte("oversized")
+	if n, err := sink.Write(unit); n != len(unit) || err != nil {
+		t.Fatalf("buffered Write = (%d, %v)", n, err)
+	}
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("partial Flush = %v, want injected error", err)
+	}
+	assertContents(t, dir, "active", string(unit[:3]))
+	if !sink.pendingPartial {
+		t.Fatal("partial oversized unit lost its segment-affinity marker")
+	}
+	if err := sink.Flush(); !errors.Is(err, fault) {
+		t.Fatalf("zero-byte Flush = %v, want injected error", err)
+	}
+	assertContents(t, dir, "active", string(unit[:3]))
+	if !sink.pendingPartial {
+		t.Fatal("zero-byte retry cleared segment affinity")
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatalf("complete same-segment retry = %v", err)
+	}
+	assertContents(t, dir, "active", string(unit))
+	if _, err := os.Lstat(archiveDir(path)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("partial unit created an archive namespace before completion: %v", err)
+	}
+}
+
 type sequenceWriteActiveFile struct {
 	activeFile
 	counts []int
