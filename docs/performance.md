@@ -135,8 +135,10 @@ average `ns/op` with the five-run range in parentheses:
 
 The 2-processor candidate ranges include substantial shared-guest outliers.
 These are descriptive run averages, not per-write distributions or
-significance tests. `Ack` excludes file delivery; `Complete` times its final
-flush, does not call `Sink.Sync`, and validates exact stored byte counts.
+significance tests. For the external `bufio.Writer`, `Ack` excludes only the
+final explicit flush; writes triggered when the buffer fills remain timed.
+`Complete` includes its final flush, does not call `Sink.Sync`, and validates
+exact stored byte counts.
 
 ### Candidate delivery paths
 
