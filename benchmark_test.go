@@ -141,9 +141,9 @@ func benchmarkRetention(b *testing.B) {
 	path := benchmarkPath(b)
 	for b.Loop() {
 		b.StopTimer()
-		sink := benchmarkOpen(b, Config{Filename: path, Retention: RetentionPolicy{MaxBackups: 8}})
 		root := archiveDir(path)
 		benchmarkOK(b, createArchiveRoot(root, path, os.Mkdir))
+		sink := benchmarkOpen(b, Config{Filename: path, Retention: RetentionPolicy{MaxBackups: 8}})
 		for index := 1; index <= archives; index++ {
 			seedBenchmarkArchive(b, root, index, 1024, false)
 		}
@@ -161,9 +161,9 @@ func benchmarkCompression(b *testing.B, size int, recovery bool) {
 	var publishedSize int64
 	for b.Loop() {
 		b.StopTimer()
-		sink := benchmarkOpen(b, Config{Filename: path, Gzip: !recovery})
 		root := archiveDir(path)
 		benchmarkOK(b, createArchiveRoot(root, path, os.Mkdir))
+		sink := benchmarkOpen(b, Config{Filename: path, Gzip: !recovery})
 		archive := seedBenchmarkArchive(b, root, 1, size, recovery)
 		b.StartTimer()
 		benchmarkOK(b, sink.Maintain())

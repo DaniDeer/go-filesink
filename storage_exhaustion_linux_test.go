@@ -88,6 +88,112 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 		assertContents(t, dir, "active", string(payload))
 	})
 
+	t.Run("record append rollback under space exhaustion", func(t *testing.T) {
+		dir := newBoundedTestDir(t, root)
+		path := filepath.Join(dir, "active")
+		initial := []byte("previous-complete-record\n")
+		if err := os.WriteFile(path, initial, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sink, err := Open(Config{Filename: path, WriteMode: WriteModeRecord})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := sink.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		observed := &writeCountActiveFile{activeFile: sink.file}
+		sink.activeMu.Lock()
+		sink.file = observed
+		sink.activeMu.Unlock()
+		filler := fillTmpfsTo(t, dir, 512<<10)
+		payload := bytes.Repeat([]byte("new-complete-record\n"), (2<<20)/20)
+		n, writeErr := sink.Write(payload)
+		if !errors.Is(writeErr, syscall.ENOSPC) {
+			t.Fatalf("record-mode Write error = %v, want native ENOSPC", writeErr)
+		}
+		if n != 0 || errors.Is(writeErr, ErrFailed) {
+			t.Fatalf("record-mode Write = (%d, %v), want successful rollback and recoverable ENOSPC", n, writeErr)
+		}
+		if observed.lastWrite > 0 {
+			t.Logf("native record append accepted a %d-byte prefix before verified rollback", observed.lastWrite)
+		} else {
+			t.Log("native record append accepted zero bytes before ENOSPC; partial-write rollback was not exercised")
+		}
+		assertContents(t, dir, "active", string(initial))
+		filler.release(t)
+		if n, err := sink.Write(payload); n != len(payload) || err != nil {
+			t.Fatalf("record retry after releasing space = (%d, %v), want %d bytes", n, err, len(payload))
+		}
+		assertContents(t, dir, "active", string(append(initial, payload...)))
+	})
+
+	t.Run("buffered stream retains exact suffix across native partial ENOSPC", func(t *testing.T) {
+		dir := newBoundedTestDir(t, root)
+		path := filepath.Join(dir, "active")
+		const payloadSize = 2 << 20
+		sink, err := Open(Config{Filename: path, Buffer: BufferPolicy{MaxBytes: payloadSize}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := sink.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		observed := &writeCountActiveFile{activeFile: sink.file}
+		sink.activeMu.Lock()
+		sink.file = observed
+		sink.activeMu.Unlock()
+
+		filler := fillTmpfsTo(t, dir, 512<<10)
+		unit := []byte("buffered-native-enospc-")
+		payload := bytes.Repeat(unit, payloadSize/len(unit))
+		payload = append(payload, unit[:payloadSize-len(payload)]...)
+		if n, err := sink.Write(payload); n != len(payload) || err != nil {
+			t.Fatalf("buffered Write = (%d, %v), want %d acknowledged bytes", n, err, len(payload))
+		}
+		flushErr := sink.Flush()
+		if !errors.Is(flushErr, syscall.ENOSPC) {
+			t.Fatalf("Flush error = %v, want native ENOSPC", flushErr)
+		}
+		written := observed.lastWrite
+		if written <= 0 || written >= len(payload) {
+			t.Fatalf("native buffered Write accepted %d of %d bytes; want a positive partial write", written, len(payload))
+		}
+		t.Logf("native buffered Flush ENOSPC accepted file prefix: %d of %d bytes; retained suffix: %d bytes", written, len(payload), len(payload)-written)
+		if errors.Is(flushErr, ErrFailed) {
+			t.Fatalf("buffered stream exhaustion became terminal: %v", flushErr)
+		}
+		if got := sink.DeliveryDiagnostics().Count; got != 1 {
+			t.Fatalf("failed buffered delivery count = %d, want 1", got)
+		}
+		if !sink.pendingPartial || !bytes.Equal(sink.buffer, payload[written:]) {
+			t.Fatalf("pending suffix state = (%t, %d bytes), want partial %d-byte suffix", sink.pendingPartial, len(sink.buffer), len(payload)-written)
+		}
+		assertContents(t, dir, "active", string(payload[:written]))
+
+		filler.release(t)
+		if err := sink.Flush(); err != nil {
+			t.Fatalf("Flush after releasing owned filler: %v", err)
+		}
+		if got := sink.DeliveryDiagnostics().Count; got != 1 {
+			t.Fatalf("delivery history after successful retry = %d, want retained count 1", got)
+		}
+		assertContents(t, dir, "active", string(payload))
+		if err := sink.Rotate(); err != nil {
+			t.Fatalf("Rotate after buffered recovery: %v", err)
+		}
+		segments := consumerArchiveDirs(t, archiveDir(path))
+		if len(segments) != 1 {
+			t.Fatalf("archive segments after buffered recovery and rotation = %d, want 1", len(segments))
+		}
+		assertContents(t, segments[0], rawArchive, string(payload))
+		assertContents(t, dir, "active", "")
+	})
+
 	t.Run("compression stage exhaustion preserves raw and retries", func(t *testing.T) {
 		dir := newBoundedTestDir(t, root)
 		path := filepath.Join(dir, "active")
@@ -255,6 +361,25 @@ func TestBoundedStorageExhaustion(t *testing.T) {
 			}
 		}
 	})
+}
+
+type writeCountActiveFile struct {
+	activeFile
+	lastWrite int
+}
+
+func (f *writeCountActiveFile) Write(p []byte) (int, error) {
+	n, err := f.activeFile.Write(p)
+	f.lastWrite = n
+	return n, err
+}
+
+func (f *writeCountActiveFile) Truncate(size int64) error {
+	truncater, ok := f.activeFile.(activeFileTruncater)
+	if !ok {
+		return errors.New("underlying active file cannot truncate")
+	}
+	return truncater.Truncate(size)
 }
 
 func boundedTmpfsStat(t *testing.T, path string) syscall.Statfs_t {

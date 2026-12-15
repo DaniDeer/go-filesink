@@ -168,8 +168,10 @@ the [release record](release.md).
 ## GFS-E05.2 managed maintenance
 
 PR #31 added `OpenManaged(config, interval)` over the existing `*Sink` and a
-bounded `MaintenanceDiagnostics` snapshot. Manual `Open` remains worker-free.
-The managed worker is periodic-only, fixed-delay, and instance-local; it does
+bounded `MaintenanceDiagnostics` snapshot. At that release baseline, manual
+`Open` without the later E07 timed-delivery option created no worker. The E07
+candidate can separately start a delivery timer when `Buffer.MaxDelay` is
+positive. The managed worker is periodic-only, fixed-delay, and instance-local; it does
 not run an initial or final pass, react to rotations, or use a global
 scheduler. The corrected PR head was
 [`0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e`](https://github.com/DaniDeer/go-filesink/commit/0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e),
@@ -230,3 +232,148 @@ scheduled-maintenance timing.
 This completes standalone v0.2.0 acceptance. GFS-E04 consumer design and
 GFS-11 remain separate; the deferred research issues listed in the
 [roadmap](roadmap.md) remain open.
+
+## GFS-E07.2–E07.4 candidate qualification
+
+The E07.2–E07.4 feature branch adds opt-in record-unit rollback and bounded
+segment-aware buffering without changing default stream delivery. The
+published v0.2.0 tag, source tree, module dependencies, and consumer behavior
+remain unchanged. The additive `Config` fields are source-compatible with
+keyed literals; external unkeyed `Config` literals require updating.
+
+| Requirement area | Evidence | Status |
+| --- | --- | --- |
+| Stream default and successful-write compatibility | Existing direct-write, rotation, recovery, managed lifecycle, Sync, terminal failure, and cached Close tests remain in the full suite. Separate compatibility benchmarks ran against v0.2.0 and the candidate with the same harness. | Local PASS; hosted native status pending. |
+| Record partial-write integrity | Tests cover positive prefixes, zero-byte errors, short writes, full writes with errors, post-rotation writes, path replacement before/after a write, failed Stat, invalid file counts, and verified rollback. | Local PASS; focused race selection passed 100 repetitions. |
+| Buffered unit ownership and segment boundaries | Tests cover caller-slice reuse, direct/buffered exact segment equivalence, concurrent records, capacity and boundary metadata, oversized bypass and rotation, partial batch suffix retry, a positive-prefix/zero-byte/success retry sequence within one segment, record rollback, and final Close failure. | Local PASS; focused race selection passed 100 repetitions. |
+| Flush lifecycle and diagnostics | Tests cover capacity, explicit, timed, Sync, Rotate, and Close delivery; maintenance independence; saturating snapshots; nonterminal retry; terminal timer stop; stale-tick drain; new-batch timer rearming; and diagnostics after Close. | Local PASS; focused race selection passed 100 repetitions. |
+| Worker and handle lifecycle | Direct Open without timed delivery creates no delivery timer. Fifty timed Open/Close cycles each wait for that sink's worker `done` channel. `TestLifecycleReturnsFileOwnership` verifies owned handles close and checks fixture descriptors on Linux. | Local PASS for these scoped checks only. An earlier process-wide goroutine-count assertion was removed because it was scheduling-sensitive; no process-wide goroutine stability claim is made. |
+| Actual bounded-storage exhaustion | The isolated rootless container's private 64 MiB tmpfs was verified before running the opt-in test. Record mode observed native ENOSPC after the file API accepted a positive 528,359-byte prefix, verified rollback to the exact pre-write bytes, and then succeeded after releasing only test-owned fillers. Existing append and gzip-stage exhaustion subtests also passed. | Local Linux PASS. The rotation inode-exhaustion subtest skipped because this tmpfs has 4,363,247 inodes and no restrictive inode limit. |
+| Comparative performance | Five 1,000-operation repetitions at GOMAXPROCS 1 and 2 compared v0.2.0 with candidate source `0c810eaa73d7e28d087fc11a0e116ff53a285437`. The corrected paired harness includes final flush in `ByteBufferComplete`; candidate-only paths were rerun on the same candidate source. | Measured, descriptive only. Prior complete-buffer values with excluded final flush are superseded; exact environment, ranges, and limitations are in [performance](performance.md), with raw logs and checksums private. |
+| Focused race regressions | `go test -race -count=100` over the record-mode, buffer, delivery timer, flush, and related lifecycle tests in the qualified mounted Nix runtime. | PASS; 100 repetitions. |
+| Complete race suite and coverage | `./scripts/verify-tests.sh` as part of the canonical run, three complete race-enabled repetitions. | PASS; 90.0% statement coverage on the final canonical run. |
+| Go 1.26.2 compatibility | Downloaded the official Linux AMD64 Go 1.26.2 archive over verified TLS; SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` matched the official download metadata. `./scripts/verify-native.sh` ran with `CGO_ENABLED=1`, `GOTOOLCHAIN=local`, and the canonical Nix compiler. | PASS on Linux AMD64: dependency verification, build, vet, and three race-enabled suite repetitions. |
+| Canonical six-gate validation | Locked Nix 2.34.0 / Go 1.26.12 on the actual mounted implementation checkout; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`, with current proxy variables and the read-only Cloud CA bundle forwarded for security verification. | PASS: infrastructure, formatting, static analysis (0 lint findings), race tests/coverage (90.0%), security (native and Windows analyses found no vulnerabilities), and documentation lint/local links/strict Zensical build. The opt-in `TestBoundedStorageExhaustion` was skipped because its explicit private tmpfs acknowledgement was not set. |
+| Hosted checks before focused review corrections | PR #36 head `f7fe697d2a41b3e4995ef34ebcc541574f4a4cf0`, workflow [49396273690](https://github.com/DaniDeer/go-filesink/actions/runs/49396273690). | Canonical quality, Go 1.26.2, Linux ARM64, Windows AMD64, and CodeQL passed. macOS ARM64 was cancelled after 15 minutes without executing a job step; this is not native test evidence. A new run is required for the corrected head. |
+| Hosted checks on corrected head | Not yet run. | PENDING: canonical Linux AMD64, Go 1.26.2 compatibility, native Linux ARM64, Windows AMD64, and macOS ARM64. |
+
+The first canonical security-gate attempt used a host CA path that overrode the
+container's verified Cloud CA bundle and failed certificate verification. The
+successful full run forwarded session proxy variables while using the
+read-only `/run/cloud-ca-bundle.crt` trust path with TLS verification enabled.
+The initial hosted Windows run on the first E07 candidate commit exposed that
+Windows append handles do not grant the access right used by `os.File.Truncate`;
+record rollback therefore failed with native access denied. The second run
+confirmed that the test wrapper also needed to forward truncation and that a
+sharing-failure fixture must close its sink before `TempDir` cleanup. The
+correction opens a second non-append handle, verifies that it identifies the
+owned active file, then truncates through it and preserves handle-close errors.
+The Windows rotation and compression tests assert native sharing violations.
+The replacement fixture in `sink_test.go` accepts any removal error and only
+confirms that the still-owned active file remains usable; it does not identify
+the removal error as a sharing violation. Windows passed on pre-correction head
+`f7fe697`; that result remains evidence for that revision only. The first two
+failed Windows results remain historical and are not counted as acceptance.
+The focused timer and retry corrections require fresh final-head validation.
+The macOS job on `f7fe697` was cancelled after 15 minutes without executing
+steps. Native Windows and macOS results for the corrected head are therefore
+pending. The feature branch does not establish a bounded delivery deadline,
+buffer persistence across process termination, record-level
+crash atomicity, power-loss durability, or a byte-level bound on arbitrary
+retained diagnostic error objects. All public candidate APIs remain subject
+to owner PR acceptance and separate v0.3.0 release approval.
+
+## GFS-E07.5 final hardening candidate
+
+This section supersedes only the E07 candidate's pending local/hosted entries
+above; those earlier rows remain historical evidence for their stated
+revisions. The current reviewed work is on PR #36,
+`feature/record-integrity-buffered-delivery`, based on
+`64352d715c9263d8c2a4ec809e26070e5b36d5b8`. Production changes are in
+`f8fb0b854ca8b6b5b2f9a21584641cf579b4a0e9` (tree
+`d93037bdf26eaaf95a2ae38a037fa7e36cb0d952`); subsequent commits add tests,
+benchmarks, and documentation. These APIs remain an unreleased v0.3.0
+candidate, not part of v0.2.0.
+
+| Area | Evidence on this candidate | Status |
+| --- | --- | --- |
+| Record, buffered retry, and maintenance progress | Existing rollback and suffix tests plus `TestBufferedRecordPartialBatchPreservesCompletedPrefixAtEveryPosition`, `TestBufferedStreamPartialOversizedUnitStaysInItsOriginalSegment`, `TestBufferedWriteRechecksHealthBeforeAcknowledgingMemory`, and `TestRecordDeliveryProgressDuringBlockedMaintenanceStreams` for direct/buffered record writes during compression and recovery comparison. | PASS: focused record/timer selection under race detector, 100 repetitions; record-mode streaming overlap test also passed 100 repetitions. |
+| Timer batch transitions | Absolute oldest-pending deadline is authoritative; coalesced notifications wake the worker. `TestTimedDeliveryRearmsForNewPendingBatch` and `TestOldTimerTickDoesNotFlushReplacementBatchEarly` exercise new batches and stale events. The latter test seeds current state when deliberately starting its worker late. Assertions do not set a minimum real-time remainder. | PASS: focused race selection, 100 repetitions. Timer expiry is a delivery attempt, not a hard deadline or delivery guarantee. |
+| Diagnostics and shutdown | Delivery failures are observed once per admitted buffered-delivery attempt, before releasing the active operation; admission rejection, direct Write errors, maintenance errors, and Close cleanup remain distinct. Tests cover terminal-health-blocked delivery, terminal integrity failure, terminal rotation failure (`TestTerminalRotationFailureStopsTimedDeliveryWorker`), retained history, worker join, and pending Close delivery. A one-way stop signal is separate from coalesced pending-state updates. | PASS: focused timer/terminal selection under race detector, 100 repetitions, plus full race suite. Diagnostics are not lost-record counters. |
+| `slog` integration | `TestSlogJSONHandlerDeliveryModesPreserveIndependentSegments` exercises JSONHandler with derived loggers, concurrent identifiable records, record and stream modes, buffering, explicit operations, compression, and retention. `ExampleOpenManaged` compiles and runs against the public candidate API. | PASS in full canonical race suite. Logger convenience methods still do not return Handler errors. |
+| Delivery worker and scoped handles | Fifty timed Open/Close cycles each wait for the sink's delivery-worker completion signal. `TestLifecycleReturnsFileOwnership` checks owned file handles and fixture-scoped Linux descriptors. The previous process-wide goroutine-count assertion was removed as scheduling-sensitive. | PASS for worker completion and scoped handle checks only; no process-wide goroutine stability claim, general leak-freedom claim, or native-handle measurement on other OSes. |
+| Direct-mode performance | Alternating five-run comparisons and candidate path benchmarks are documented in [performance](performance.md). Medians vary in both directions; several ranges are broad and overlap. | Measured, descriptive; no reproducible regression established, no statistical claim. |
+| Buffer memory and partial-prefix work | The 8 KiB payload cap can retain up to 8,192 integer boundaries (64 KiB on 64-bit systems), plus payload and allocation overhead. Synthetic one-byte repeated partial consumption exposes quadratic compaction cost at the configured maximum. | Bounded by configuration, but not a byte-level total-memory bound or constant-time partial-drain guarantee. No more complex data structure was justified by end-to-end evidence. |
+| Windows record rollback | Candidate uses a second non-append handle, verifies file identity, truncates without `O_TRUNC`, and closes owned handles. Existing native Windows CI on earlier candidate revisions exercised rollback and sharing behavior. | Final-head Windows CI is required; the replacement-path fixture establishes that the owned file remains usable after removal failure but does not classify that native removal error as a sharing violation. |
+| Actual E07 storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was explicitly run against the verified container-private `/dev/shm` tmpfs: 64 MiB total, initially all free, 4,363,247 inodes (not exhausted), Docker IPC mode `private`, non-privileged container. It observed native ENOSPC for direct stream append (524,288-byte positive prefix), record append (528,359-byte prefix then exact verified rollback), buffered stream delivery (524,288-byte prefix, exact 1,572,864-byte retained suffix, retry and subsequent rotation), and gzip-stage creation/streaming with raw preservation and retry. | PASS for the exercised byte-exhaustion paths. The optional rotation inode-exhaustion subtest skipped because no safely bounded small-inode mount was configured; the millions of `/dev/shm` inodes were not consumed. The canonical suite still skips this opt-in test unless its explicit environment acknowledgement is set. |
+| Full local canonical suite | On the actual mounted `/repo` checkout with locked Nix 2.34.0 / Go 1.26.12, `GOTOOLCHAIN=local`, read-only modules, and `flake.lock` SHA-256 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. `./scripts/verify-all.sh` ran all six gates, including the complete race suite three times. | PASS: infrastructure, formatting, static analysis (0 findings), tests/coverage (90.0%), security (no vulnerabilities found by native or Windows analysis), and docs (Markdown lint, local links, strict Zensical/Mermaid staging). The opt-in storage-exhaustion test explicitly skipped because no private bounded tmpfs acknowledgement/environment was available. |
+| Go 1.26.2 | Official Linux AMD64 Go 1.26.2 archive SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` was verified before extraction. `GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=1 ./scripts/verify-native.sh` ran inside the canonical Nix environment with Go 1.26.2 explicitly first in `PATH`. | PASS: dependency verification, build, vet, and three race-enabled test repetitions on Linux AMD64. |
+| Hosted checks | Initial owner-reviewed head `aa5d62c27606c3e7b995b96382c2cd18ccf99006`, workflow [49404731647](https://github.com/DaniDeer/go-filesink/actions/runs/49404731647), passed its then-current five required jobs. Subsequent candidate revisions require their own current-head checks. | Revision-specific: use PR #36's check rollup for the current head; no later status is inferred from the initial run. |
+
+The opt-in bounded-storage run was executed at source commit
+`cf8b467cadd6e4f018c6a1d540a31e781822aa4f`, tree
+`c75ff6d59d52bc23d402a81a8acb7e731837f023`, with
+`GO_FILESINK_C5_BOUNDED_TMPFS=/dev/shm` and
+`GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK=private-disposable-verified`:
+
+```sh
+nix develop --no-update-lock-file path:/repo# --command go test -race -v -count=1 \
+  -timeout=3m -run '^TestBoundedStorageExhaustion$' .
+```
+
+The command was run in the existing non-privileged container whose Docker IPC
+mode is `private` and whose `/dev/shm` is a private 64 MiB tmpfs. The exact
+output and environment record are retained privately under
+`/workspace/gfsc6-private/e075-hardening-40fa7e4/storage-e07`; its
+`SHA256SUMS` manifest SHA-256 is
+`7eed787e4338d237232c32ff5ad5b19c9e06270438398681d27f69a9ff22055d`.
+
+The focused and canonical statuses above are intentionally revision-specific.
+The candidate does not promise sink-owned recovery for bytes that were never
+copied into its buffer, transactional record atomicity, automatic startup
+repair, bounded delivery latency, power-loss durability, or a physical disk
+quota. Native and hosted qualification is revision-specific; the PR check
+rollup determines which candidate revision has passed, and final acceptance
+remains an owner decision.
+
+### Final review hardening follow-up
+
+CodeRabbit's final review on PR head `40fa7e456890191c9ae82e10c4a0767b4a813a5a`
+identified that `Sync` retained `storeMu` across the OS synchronization call,
+and that the bounded maintenance benchmark instructions did not identify the
+fixture-corrected source. The Sync path now holds `activeMu`, checks health
+under `storeMu`, releases `storeMu` for the OS call, and checks terminal health
+again before returning. `TestMaintenanceCanProgressWhileActiveFileSyncIsBlocked`
+reproduced the old blocking behavior and passed 100 race-enabled repetitions
+after the correction in commit `6b42e6d332a1ee5b1547c07d1e896c3a57e7f24e`.
+The focused Sync A/B run and its exact source are described in
+[performance](performance.md). The new follow-up benchmark instructions use the
+fixture-corrected source; the aggregate 10,000-iteration maintenance run remains explicitly
+excluded after it was stopped before repeated 8 MiB compression/recovery.
+The earlier `40fa7e4` head passed all five required hosted checks in workflow
+[49489619632](https://github.com/DaniDeer/go-filesink/actions/runs/49489619632)
+with Pages correctly skipped. Its CodeRabbit review then surfaced these
+findings; that result does not qualify the later correction commit or current
+PR head, whose hosted checks must be verified separately.
+
+The same review removed a process-wide goroutine-count assertion from the
+resource test because unrelated runtime scheduling can affect that count. The
+test still checks sink-owned file handles and fixture-scoped Linux descriptors;
+managed worker completion is checked through each sink's completion channel.
+No process-wide goroutine-stability or cross-platform native-handle claim is
+made.
+
+On the current correction checkout, the focused set covering Sync progress,
+record and stream partial retries, timer batch transitions, terminal worker
+shutdown, and `slog` segment integrity passed under `-race -count=100`. The
+canonical run's infrastructure, formatting, static-analysis, and complete
+race-test/coverage gates passed, with 90.3% statement coverage. Local security
+database retrieval timed out at `vuln.go.dev` through the configured proxy, so
+the local six-gate command did not complete; TLS verification was not
+weakened. Documentation validation is run separately. The opt-in E07 bounded
+storage test passed for the exercised byte-pressure cases in the verified
+private tmpfs described above. Its rotation inode-exhaustion subtest remains
+NOT RUN because no safely bounded small-inode mount was configured. C5's
+earlier evidence is not substituted for that unexecuted subtest. Hosted native
+and canonical checks must be read from the final PR-head rollup, not inferred
+from the earlier `40fa7e4` workflow.

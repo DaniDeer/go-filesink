@@ -21,6 +21,10 @@ go get github.com/DaniDeer/go-filesink@v0.2.0
 The earlier v0.1.0 release remains available and supports the manual API with
 caller-managed maintenance.
 
+PR #36's unreleased v0.3.0 candidate also contains optional record-integrity
+and buffered-delivery APIs. They are not available from the published v0.2.0
+module or the install command shown here.
+
 ## Quick start
 
 ```go
@@ -64,10 +68,10 @@ func main() {
 
 `Open` requires an existing trusted parent directory and acquires the file
 immediately. A single owner must control that active path, including aliases.
-`Write` reports bytes accepted by the file API; it never replays a partial
-write. `Sync` requests synchronization of the active file. `Close` releases
-the handle and returns its cached cleanup result; it does not call `Sync` or
-`Maintain`.
+With the published v0.2.0 API, `Write` reports bytes accepted by the file API;
+it never replays a partial write. `Sync` requests synchronization of the active
+file. `Close` releases the handle and returns its cached cleanup result; it
+does not call `Sync` or `Maintain`.
 
 ## Capabilities
 
@@ -83,6 +87,13 @@ the handle and returns its cached cleanup result; it does not call `Sync` or
   recovery-comparison streams.
 - Use as an `io.Writer`, including with `slog.NewJSONHandler`.
 
+The E07 candidate API adds optional record-unit rollback and bounded native
+segment-aware buffering without changing the zero-value direct-delivery mode.
+Buffered `Write` acknowledgment means bytes were copied into sink-owned
+memory, not that they reached the file or durable storage. See the candidate
+contracts on the [usage](docs/usage.md) and [operations](docs/operations.md)
+pages; they are not part of v0.2.0.
+
 ## Operating limits
 
 - The parent directory must exist and remain trusted. Use one process owner
@@ -90,12 +101,14 @@ the handle and returns its cached cleanup result; it does not call `Sync` or
   cross-process coordination are outside the contract.
 - Rotation and gzip publication require same-filesystem no-replace hard-link
   support. Unsupported operations fail safely.
-- `Open` has no worker and leaves maintenance scheduling and errors to the
-  caller. `OpenManaged` owns one maintenance worker per sink. Neither mode
+- Manual `Open` leaves maintenance scheduling and errors to the caller.
+  `OpenManaged` owns one maintenance worker per sink. An optional candidate
+  `Buffer.MaxDelay` adds a separate delivery timer. `Close` stops and joins
+  enabled sink-owned workers, including timed delivery workers. Neither mode
   performs implicit initial or shutdown maintenance.
 - With manual `Open`, stop and join every caller-owned maintenance scheduler
-  before calling `Close`. `Close` only stops the worker created by
-  `OpenManaged`.
+  before calling `Close`. `Close` stops and joins sink-owned workers enabled
+  by the configuration, but cannot stop caller-owned schedulers.
 - Retention limits apply to completed archives at the final maintenance
   assessment. They are not a physical storage quota; allow room for raw and
   staged gzip data.

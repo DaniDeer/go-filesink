@@ -71,6 +71,216 @@ func TestWriteCompletesWhileCompressionStreamIsBlocked(t *testing.T) {
 	assertContents(t, dir, "active", "active bytesconcurrent-active-write")
 }
 
+func TestMaintenanceCanProgressWhileActiveFileSyncIsBlocked(t *testing.T) {
+	sink, _, _ := retentionFixture(t, RetentionPolicy{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	openSync := func() { releaseOnce.Do(func() { close(release) }) }
+	sink.activeMu.Lock()
+	owned := sink.file
+	sink.file = &blockedSyncActiveFile{activeFile: owned, entered: entered, release: release}
+	sink.activeMu.Unlock()
+	t.Cleanup(func() {
+		openSync()
+		if err := sink.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+
+	syncDone := make(chan error, 1)
+	go func() { syncDone <- sink.Sync() }()
+	awaitSignal(t, entered)
+
+	maintainDone := make(chan error, 1)
+	go func() { maintainDone <- sink.Maintain() }()
+	select {
+	case err := <-maintainDone:
+		if err != nil {
+			t.Fatalf("Maintain while active Sync is blocked: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("maintenance remained blocked by the active file Sync syscall")
+	}
+
+	openSync()
+	select {
+	case err := <-syncDone:
+		if err != nil {
+			t.Fatalf("Sync: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync did not finish after releasing its barrier")
+	}
+}
+
+type blockedSyncActiveFile struct {
+	activeFile
+	entered chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (f *blockedSyncActiveFile) Sync() error {
+	f.once.Do(func() { close(f.entered) })
+	<-f.release
+	return f.activeFile.Sync()
+}
+
+func TestBufferedWriteAndFlushProgressWhileCompressionStreamingBlocked(t *testing.T) {
+	sink, dir, root := retentionFixture(t, RetentionPolicy{})
+	sink.gzip = true
+	sink.bufferPolicy = BufferPolicy{MaxBytes: 64}
+	payload := bytes.Repeat([]byte("compressible-record-"), 1024)
+	segment := retentionSegment(t, root, 1, time.Now(), map[string]string{rawArchive: string(payload)})
+	ops := filesystemCompression()
+	newWriter := ops.newWriter
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	openStream := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(openStream)
+	ops.newWriter = func(dest io.Writer) io.WriteCloser {
+		return &blockedCompressionWriter{WriteCloser: newWriter(dest), entered: entered, release: release, writeBeforeBlock: true}
+	}
+
+	maintainDone := startAdmittedMaintain(t, sink, ops)
+	awaitSignal(t, entered)
+	const record = "buffered-active-record"
+	writeDone := make(chan error, 1)
+	go func() {
+		n, err := sink.Write([]byte(record))
+		if err == nil && n != len(record) {
+			err = io.ErrShortWrite
+		}
+		writeDone <- err
+	}()
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			t.Fatalf("buffered Write during compression = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("buffered Write remained blocked during compression streaming")
+	}
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- sink.Flush() }()
+	select {
+	case err := <-flushDone:
+		if err != nil {
+			t.Fatalf("Flush during compression = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("buffer delivery remained blocked during compression streaming")
+	}
+
+	openStream()
+	select {
+	case err := <-maintainDone:
+		if err != nil {
+			t.Fatalf("Maintain = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Maintain did not finish after releasing the stream")
+	}
+	assertDecoded(t, segment, payload)
+	assertContents(t, dir, "active", "active bytes"+record)
+}
+
+func TestRecordDeliveryProgressDuringBlockedMaintenanceStreams(t *testing.T) {
+	for _, kind := range []string{"compression", "recovery"} {
+		for _, buffered := range []bool{false, true} {
+			name := kind + "/direct-record"
+			if buffered {
+				name = kind + "/buffered-record"
+			}
+			t.Run(name, func(t *testing.T) {
+				dir := testDir(t)
+				path := filepath.Join(dir, "active")
+				root := archiveDir(path)
+				if err := createArchiveRoot(root, path, os.Mkdir); err != nil {
+					t.Fatal(err)
+				}
+				config := Config{Filename: path, Gzip: true, WriteMode: WriteModeRecord}
+				if buffered {
+					config.Buffer.MaxBytes = 64
+				}
+				sink, err := Open(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := sink.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+
+				payload := bytes.Repeat([]byte("verified-archive-record-"), 256)
+				files := map[string]string{rawArchive: string(payload)}
+				if kind == "recovery" {
+					files[gzipArchive] = string(gzipBytes(t, payload))
+				}
+				segment := retentionSegment(t, root, 1, time.Now(), files)
+				ops := filesystemCompression()
+				entered, release := make(chan struct{}), make(chan struct{})
+				var releaseOnce sync.Once
+				releaseStream := func() { releaseOnce.Do(func() { close(release) }) }
+				t.Cleanup(releaseStream)
+				if kind == "compression" {
+					newWriter := ops.newWriter
+					ops.newWriter = func(dest io.Writer) io.WriteCloser {
+						return &blockedCompressionWriter{WriteCloser: newWriter(dest), entered: entered, release: release, writeBeforeBlock: true}
+					}
+				} else {
+					open := ops.open
+					ops.open = func(name string, expected fs.FileInfo) (io.ReadCloser, error) {
+						reader, err := open(name, expected)
+						if err != nil {
+							return nil, err
+						}
+						if filepath.Base(name) == rawArchive {
+							return &blockedReadCloser{ReadCloser: reader, entered: entered, release: release}, nil
+						}
+						return reader, nil
+					}
+				}
+
+				maintainDone := startAdmittedMaintain(t, sink, ops)
+				awaitSignal(t, entered)
+				const record = "record-write-during-maintenance"
+				type writeResult struct {
+					n   int
+					err error
+				}
+				writeDone := make(chan writeResult, 1)
+				go func() {
+					n, err := sink.Write([]byte(record))
+					if err == nil && n != len(record) {
+						err = io.ErrShortWrite
+					}
+					if err == nil && buffered {
+						err = sink.Flush()
+					}
+					writeDone <- writeResult{n: n, err: err}
+				}()
+				select {
+				case result := <-writeDone:
+					if result.n != len(record) || result.err != nil {
+						t.Fatalf("record delivery during blocked %s = (%d, %v)", kind, result.n, result.err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("record delivery remained blocked during %s streaming", kind)
+				}
+
+				releaseStream()
+				if err := awaitValue(t, maintainDone); err != nil {
+					t.Fatalf("Maintain after record delivery = %v", err)
+				}
+				assertDecoded(t, segment, payload)
+				assertContents(t, dir, "active", record)
+			})
+		}
+	}
+}
+
 type blockedCompressionWriter struct {
 	io.WriteCloser
 	entered          chan struct{}

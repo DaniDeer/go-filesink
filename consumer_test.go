@@ -2,6 +2,7 @@ package filesink
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,9 +10,133 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+func TestSlogJSONHandlerDeliveryModesPreserveIndependentSegments(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    WriteMode
+		buffer  BufferPolicy
+		managed bool
+	}{
+		{name: "direct stream", mode: WriteModeStream},
+		{name: "direct record", mode: WriteModeRecord},
+		{name: "buffered stream", mode: WriteModeStream, buffer: BufferPolicy{MaxBytes: 512, MaxDelay: time.Hour}},
+		{name: "buffered record managed", mode: WriteModeRecord, buffer: BufferPolicy{MaxBytes: 512}, managed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testDir(t)
+			active := filepath.Join(dir, "events.jsonl")
+			config := Config{
+				Filename: active, MaxBytes: 700, Gzip: true,
+				Retention: RetentionPolicy{MaxBackups: 64},
+				WriteMode: tc.mode, Buffer: tc.buffer,
+			}
+			var sink *Sink
+			var err error
+			if tc.managed {
+				sink, err = OpenManaged(config, time.Hour)
+			} else {
+				sink, err = Open(config)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			closed := false
+			t.Cleanup(func() {
+				if !closed {
+					if err := sink.Close(); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+
+			base := slog.New(slog.NewJSONHandler(sink, nil)).With("source", "consumer-test").WithGroup("event")
+			const producers, each = 3, 8
+			var wg sync.WaitGroup
+			for producer := range producers {
+				logger := base.With("producer", producer)
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for index := range each {
+						id := producer*each + index
+						payloadSize := []int{32, 180, 1100}[id%3]
+						logger.Info("delivered", "id", id, "payload", strings.Repeat("x", payloadSize), "error", errors.New("synthetic"))
+					}
+				}()
+			}
+			wg.Wait()
+			if err := sink.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sink.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sink.Rotate(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sink.Maintain(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sink.Close(); err != nil {
+				t.Fatal(err)
+			}
+			closed = true
+			if got := sink.DeliveryDiagnostics(); got.Count != 0 {
+				t.Fatalf("successful consumer workload recorded delivery failures: %+v", got)
+			}
+
+			segments := [][]byte{readConsumerFile(t, active)}
+			root := archiveDir(active)
+			for _, archive := range consumerArchiveDirs(t, root) {
+				if got := archiveInventory(t, archive); !slices.Equal(got, []string{"./", gzipArchive}) {
+					t.Fatalf("maintained archive inventory = %v", got)
+				}
+				segments = append(segments, readGzipArchive(t, archive, 1<<20))
+			}
+			seen := make(map[int]bool, producers*each)
+			for _, segment := range segments {
+				if len(segment) > 0 && segment[len(segment)-1] != '\n' {
+					start := max(0, len(segment)-80)
+					t.Fatalf("segment ends inside a JSON record: %q", segment[start:])
+				}
+				for _, line := range bytes.SplitAfter(segment, []byte("\n")) {
+					if len(line) == 0 {
+						continue
+					}
+					var record struct {
+						Source string `json:"source"`
+						Event  struct {
+							Producer int    `json:"producer"`
+							ID       int    `json:"id"`
+							Payload  string `json:"payload"`
+							Error    string `json:"error"`
+						} `json:"event"`
+					}
+					if err := json.Unmarshal(line, &record); err != nil {
+						t.Fatalf("decode segment record %q: %v", line, err)
+					}
+					id := record.Event.ID
+					if id < 0 || id >= producers*each || seen[id] {
+						t.Fatalf("duplicate or invalid record id %d", id)
+					}
+					if record.Source != "consumer-test" || record.Event.Producer != id/each || record.Event.Error != "synthetic" || len(record.Event.Payload) != []int{32, 180, 1100}[id%3] {
+						t.Fatalf("record %d fields were not preserved: %+v", id, record)
+					}
+					seen[id] = true
+				}
+			}
+			if len(seen) != producers*each {
+				t.Fatalf("observed %d unique records, want %d", len(seen), producers*each)
+			}
+		})
+	}
+}
 
 func TestJSONHandlerDeliversWholeRecordsThroughMaintenance(t *testing.T) {
 	dir := testDir(t)

@@ -1,15 +1,16 @@
 # Concurrency and ownership
 
-This page describes the implemented C1–C4 synchronization model and optional
-managed maintenance. It does not
-promise lock-free operations, fairness, bounded latency, or bounded shutdown.
+This page describes the accepted C1–C4 synchronization model, managed
+maintenance, and the E07 candidate delivery changes on this feature branch. It
+does not promise lock-free operations, fairness, bounded latency, or bounded
+shutdown.
 
 ## Synchronization domains
 
 | Domain | Owns | Rules |
 | --- | --- | --- |
-| Lifecycle (`lifeMu`) | Open/closing/closed state, admission, admitted-operation count, single-flight `Maintain`, maintenance diagnostics, cached `Close` result. | Released before filesystem work, timer waits, or worker joins. `Close` closes admission, wakes queued maintenance callers, stops/joins a managed worker, drains admitted work, and publishes one cleanup result. |
-| Active (`activeMu`) | Active handle, canonical path, accepted size. | Serializes `Write`, `Sync`, `Close` cleanup, and the complete rotation transaction. |
+| Lifecycle (`lifeMu`) | Open/closing/closed state, admission, admitted-operation count, single-flight `Maintain`, maintenance and delivery diagnostic snapshots, cached `Close` result, worker handles. | Released before filesystem work, timer waits, or worker joins. `Close` closes admission, wakes queued maintenance callers, stops/joins enabled workers, drains admitted work, and publishes one cleanup result. |
+| Active (`activeMu`) | Active handle, canonical path, accepted size, optional bounded delivery bytes and write-unit boundaries. | Serializes `Write`, `Flush`, `Sync`, `Close` cleanup, and the complete rotation transaction. `Sync` retains this lock while the OS synchronizes the owned handle, but releases `storeMu` around that call. A failed delivery records diagnostics under `lifeMu` before releasing `activeMu`. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
 ```mermaid
@@ -17,8 +18,8 @@ flowchart TD
   accTitle: Synchronization ownership and lock order
   accDescr: lifeMu owns lifecycle admission and drain accounting and is released before filesystem work. activeMu owns the active file. storeMu owns archive identities and namespace. The only nested operation-lock order is activeMu then storeMu; maintenance uses storeMu alone and never acquires activeMu while holding it.
 
-  Life["Lifecycle · lifeMu<br/>Admission · in-flight count<br/>Single-flight Maintain · Close result"]
-  Active["Active file · activeMu<br/>Handle · path · accepted size<br/>Write · Sync · Rotate · Close cleanup"]
+  Life["Lifecycle · lifeMu<br/>Admission · in-flight count<br/>Single-flight Maintain · diagnostics · Close result"]
+  Active["Active file · activeMu<br/>Handle · path · accepted size<br/>Optional bounded buffer and boundaries"]
   Store["Archive store · storeMu<br/>Current identity · terminal health<br/>Root · marker · sequence · reservations"]
   Stream["Long compression / recovery stream<br/>Neither operation lock held"]
 
@@ -26,16 +27,35 @@ flowchart TD
   Store -. "maintenance phases" .-> Stream
 ```
 
-*`lifeMu` is not held during filesystem work. Maintenance never takes `activeMu` while holding `storeMu`.*
+*`lifeMu` is not held during filesystem work, operation-lock acquisition, or worker joins. Maintenance never takes `activeMu` while holding `storeMu`.*
+
+For delivery failures, the owning operation briefly acquires `lifeMu` while it
+still holds `activeMu`, after the filesystem attempt has returned. This keeps
+`DeliveryDiagnostics.Last` in serialized attempt order. No path holds `lifeMu`
+while acquiring `activeMu` or `storeMu`.
 
 The zero-value `Sink` is closed and cannot be reopened. `Open` returns a new
-instance. Terminal active health is distinct from lifecycle closure. Ordinary
-non-rotating `Write` and `Sync` use an in-memory health check; they do not add
-path identity syscalls to these fast paths.
+instance. Terminal active health is distinct from lifecycle closure. In the
+default stream mode, ordinary non-rotating `Write` and `Sync` use an in-memory
+health check and add no path identity syscalls. Record mode performs identity
+and size validation before a write so a partial append can be rolled back
+safely. Direct stream appends hold `storeMu` across the health check,
+automatic rotation when needed, and the active-file append. This prevents a
+store-only terminal-health verdict from racing a successful `Write` result. A
+filesystem append that blocks can therefore delay store-only maintenance
+phases until it returns; no append or maintenance latency bound is promised.
 
-`Open` creates no scheduling resources. `OpenManaged` starts one
-instance-local timer worker only after acquisition and lifecycle initialization
-succeed. Scheduled and explicit calls share lifecycle admission and the same
+`Sync` checks terminal health under `storeMu`, releases it for the potentially
+slow active-file synchronization while retaining `activeMu`, then checks
+terminal health again before returning. Thus a blocked OS sync does not hold
+the archive/store lock across the syscall; maintenance can perform store-only
+phases while the already-owned active handle is being synchronized. A
+concurrent terminal failure observed at completion is returned to the caller.
+
+`Open` with `Buffer.MaxDelay == 0` creates no delivery scheduling resources.
+A positive `Buffer.MaxDelay` starts one instance-local delivery timer after
+acquisition. `OpenManaged` separately starts one maintenance timer only after
+acquisition and lifecycle initialization succeed. Scheduled and explicit calls share lifecycle admission and the same
 single-flight maintenance path. A scheduled pass begins after one interval;
 the next delay begins after it completes. No ticks accumulate during a pass.
 The worker retries nonterminal errors at the next interval and stops after
@@ -43,6 +63,23 @@ one of its own scheduled executions returns an error matching `ErrFailed`. An
 explicit `Maintain` call returning `ErrFailed` does not directly stop the
 worker; its next scheduled pass can observe and record another terminal
 failure.
+
+Optional buffered delivery is independent from maintenance scheduling. A
+positive `Buffer.MaxBytes` enables the buffer; a positive `Buffer.MaxDelay`
+adds one instance-local timer that admits a normal flush operation. It is not
+the maintenance timer and does not poll the filesystem. Capacity-triggered,
+explicit, timed, `Sync`, `Rotate`, and final `Close` delivery all use the same
+active-file append path. `Maintain` does not flush. Delivery errors are
+recorded separately from maintenance diagnostics. Terminal failure and `Close`
+stop the delivery worker through a separate one-way signal; ordinary coalesced
+pending-state notifications cannot erase it.
+
+In `WriteModeRecord`, `activeMu` remains held while the sink acquires `storeMu`
+and keeps both through active identity/size verification, the single file
+write, and any verified truncation rollback. This prevents maintenance from
+publishing terminal health between the check and destructive rollback. The
+critical section contains one caller write and identity checks; long archive
+compression and recovery streams still run without either operation lock.
 
 ## Rotation
 

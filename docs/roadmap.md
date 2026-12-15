@@ -43,6 +43,23 @@ and `errors.Join`. No typed error API, sentinel taxonomy, or stable operation
 enumeration is added. Operation classification and observer/statistics designs
 remain deferred until concrete consumer requirements are established.
 
+## GFS-E07.2–E07.4: record integrity and buffered delivery
+
+The E07.1 recommendation to retain direct delivery was superseded by the
+owner's explicit authorization to develop optional record integrity and
+segment-aware buffering. PR #36's unreleased candidate adds opt-in
+`WriteModeRecord`, bounded `Config.Buffer`, `Flush`, and
+`DeliveryDiagnostics` while preserving zero-value direct stream delivery.
+Candidate APIs and examples are not part of published v0.2.0. Standalone
+acceptance, native hosted qualification, and any v0.3.0 publication remain
+subject to PR review and separate owner release approval.
+
+The direct-versus-candidate microbenchmark evidence and its limits are in
+[performance](performance.md). The latest local acceptance matrix is in
+[qualification](qualification.md); pending hosted checks are identified
+there. Buffered acknowledgment is memory acceptance, not durability, and
+record rollback is in-process only.
+
 ## GFS-11: integration implementation
 
 Not started. Proceed after the E04 owner decisions. It does not require new

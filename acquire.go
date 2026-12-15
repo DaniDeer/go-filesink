@@ -12,8 +12,10 @@ import (
 	"time"
 )
 
-// Config describes an active file and its archive policies.
-// Negative limits are invalid.
+// Config describes an active file, archive policies, and optional write
+// integrity and delivery policies. Negative limits are invalid. The added
+// policy fields are source-compatible with keyed composite literals; external
+// unkeyed Config literals must be updated to remain source-compatible.
 type Config struct {
 	// Filename is required. Open resolves relative paths against the working
 	// directory at acquisition. The parent directory must already exist.
@@ -27,6 +29,41 @@ type Config struct {
 	// Gzip enables compression of raw archives during Maintain. When false,
 	// Maintain still reconciles interrupted compression.
 	Gzip bool
+	// WriteMode selects how a partial file write is handled. The zero value
+	// preserves stream semantics. Record mode attempts verified rollback of a
+	// partially written Write unit before allowing later writes to continue.
+	WriteMode WriteMode
+	// Buffer optionally enables bounded, format-neutral Write-unit buffering.
+	// Its zero value preserves direct delivery. Buffered Write counts mean
+	// copied into sink-owned memory unless the unit bypasses the buffer. A
+	// positive MaxDelay enables an independent instance-local delivery timer.
+	Buffer BufferPolicy
+}
+
+// WriteMode selects partial-write integrity behavior. A write unit is one
+// complete byte slice passed to Sink.Write; the package does not infer a
+// higher-level record format.
+type WriteMode uint8
+
+const (
+	// WriteModeStream returns the byte prefix accepted by the file API after a
+	// partial write, matching the original Sink contract.
+	WriteModeStream WriteMode = iota
+	// WriteModeRecord attempts to roll back a partial write unit. A verified
+	// rollback returns zero accepted bytes with the original error. If ownership
+	// or the resulting file state cannot be established, the sink fails closed;
+	// the reported count is only the prefix initially accepted by the file API.
+	WriteModeRecord
+)
+
+// BufferPolicy configures optional synchronous or timed Write-unit buffering.
+// MaxBytes bounds copied pending bytes, with separately bounded boundary
+// metadata. MaxDelay enables one instance-local timer that attempts delivery
+// after the oldest pending unit reaches that age. A zero delay leaves delivery
+// to explicit calls and operations that must drain the buffer.
+type BufferPolicy struct {
+	MaxBytes int
+	MaxDelay time.Duration
 }
 
 // RetentionPolicy describes limits for completed archives. Zero disables each
@@ -50,6 +87,14 @@ type activeFile interface {
 
 func openOSFile(path string, flags int, mode fs.FileMode) (activeFile, error) {
 	return os.OpenFile(filepath.Clean(path), flags, mode)
+}
+
+// ownedActiveFile keeps the active path alongside its handle so platforms
+// with append-only handle rights can perform verified record rollback through
+// a second handle to the same file.
+type ownedActiveFile struct {
+	*os.File
+	path string
 }
 
 func acquire(config Config, open func(string, int, fs.FileMode) (activeFile, error)) (activeFile, string, int64, error) {
@@ -108,6 +153,9 @@ func openActive(path string, before fs.FileInfo, open func(string, int, fs.FileM
 	if err != nil {
 		return nil, 0, err
 	}
+	if native, ok := file.(*os.File); ok {
+		file = &ownedActiveFile{File: native, path: path}
+	}
 	info, err := checkOpenedFile(path, file, before)
 	if err != nil {
 		return nil, 0, errors.Join(err, file.Close())
@@ -122,6 +170,15 @@ func validateConfig(config Config) error {
 	retention := config.Retention
 	if config.MaxBytes < 0 || retention.MaxBackups < 0 || retention.MaxAge < 0 || retention.MaxTotalBytes < 0 {
 		return fmt.Errorf("%w: limits must be nonnegative", fs.ErrInvalid)
+	}
+	if config.WriteMode > WriteModeRecord {
+		return fmt.Errorf("%w: unknown write mode %d", fs.ErrInvalid, config.WriteMode)
+	}
+	if config.Buffer.MaxBytes < 0 || config.Buffer.MaxDelay < 0 {
+		return fmt.Errorf("%w: buffer limits must be nonnegative", fs.ErrInvalid)
+	}
+	if config.Buffer.MaxDelay > 0 && config.Buffer.MaxBytes == 0 {
+		return fmt.Errorf("%w: buffer delay requires a positive buffer capacity", fs.ErrInvalid)
 	}
 	return nil
 }
