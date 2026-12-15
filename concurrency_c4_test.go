@@ -71,6 +71,61 @@ func TestWriteCompletesWhileCompressionStreamIsBlocked(t *testing.T) {
 	assertContents(t, dir, "active", "active bytesconcurrent-active-write")
 }
 
+func TestMaintenanceCanProgressWhileActiveFileSyncIsBlocked(t *testing.T) {
+	sink, _, _ := retentionFixture(t, RetentionPolicy{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	openSync := func() { releaseOnce.Do(func() { close(release) }) }
+	sink.activeMu.Lock()
+	owned := sink.file
+	sink.file = &blockedSyncActiveFile{activeFile: owned, entered: entered, release: release}
+	sink.activeMu.Unlock()
+	t.Cleanup(func() {
+		openSync()
+		if err := sink.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+
+	syncDone := make(chan error, 1)
+	go func() { syncDone <- sink.Sync() }()
+	awaitSignal(t, entered)
+
+	maintainDone := make(chan error, 1)
+	go func() { maintainDone <- sink.Maintain() }()
+	select {
+	case err := <-maintainDone:
+		if err != nil {
+			t.Fatalf("Maintain while active Sync is blocked: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("maintenance remained blocked by the active file Sync syscall")
+	}
+
+	openSync()
+	select {
+	case err := <-syncDone:
+		if err != nil {
+			t.Fatalf("Sync: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync did not finish after releasing its barrier")
+	}
+}
+
+type blockedSyncActiveFile struct {
+	activeFile
+	entered chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (f *blockedSyncActiveFile) Sync() error {
+	f.once.Do(func() { close(f.entered) })
+	<-f.release
+	return f.activeFile.Sync()
+}
+
 func TestBufferedWriteAndFlushProgressWhileCompressionStreamingBlocked(t *testing.T) {
 	sink, dir, root := retentionFixture(t, RetentionPolicy{})
 	sink.gzip = true

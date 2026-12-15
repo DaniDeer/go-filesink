@@ -342,15 +342,24 @@ func (s *Sink) syncAdmitted() error {
 		s.recordDeliveryFailure(err)
 		return err
 	}
+	// activeMu keeps the owned handle stable, while the store health check
+	// brackets the filesystem call without holding storeMu across a potentially
+	// slow Sync. Maintenance can therefore complete store-only phases while
+	// the OS synchronizes this already-verified active handle.
 	s.storeMu.Lock()
-	defer s.storeMu.Unlock()
 	if err := s.operationErrorLocked("sync"); err != nil {
+		s.storeMu.Unlock()
 		return err
 	}
+	s.storeMu.Unlock()
+
+	var syncErr error
 	if err := s.file.Sync(); err != nil {
-		return pathError("sync", s.path, err)
+		syncErr = pathError("sync", s.path, err)
 	}
-	return nil
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	return errors.Join(syncErr, s.operationErrorLocked("sync"))
 }
 
 // Close stops and joins enabled workers, waits for admitted operations, and

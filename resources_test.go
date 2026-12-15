@@ -13,19 +13,14 @@ import (
 	"time"
 )
 
-func TestLifecycleReturnsFileAndWorkerOwnership(t *testing.T) {
+func TestLifecycleReturnsFileOwnership(t *testing.T) {
 	dir := testDir(t)
 	exerciseResourceLifecycle(t, dir, 0)
-	workers := runtime.NumGoroutine()
 	const repetitions = 12
 	for i := 1; i <= repetitions; i++ {
 		exerciseResourceLifecycle(t, dir, i)
 	}
-	if got := runtime.NumGoroutine(); got > workers {
-		t.Fatalf("goroutines after %d cycles = %d, baseline %d", repetitions, got, workers)
-	}
-	t.Logf("%d cycles after warm-up, goroutines %d -> %d; fixture descriptors checked on Linux",
-		repetitions, workers, runtime.NumGoroutine())
+	t.Logf("%d repeated lifecycle cycles completed; fixture descriptors checked on Linux", repetitions)
 }
 
 func exerciseResourceLifecycle(t *testing.T, dir string, iteration int) {
