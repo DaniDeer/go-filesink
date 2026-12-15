@@ -39,7 +39,11 @@ instance. Terminal active health is distinct from lifecycle closure. In the
 default stream mode, ordinary non-rotating `Write` and `Sync` use an in-memory
 health check and add no path identity syscalls. Record mode performs identity
 and size validation before a write so a partial append can be rolled back
-safely.
+safely. Direct stream appends hold `storeMu` across the health check,
+automatic rotation when needed, and the active-file append. This prevents a
+store-only terminal-health verdict from racing a successful `Write` result. A
+filesystem append that blocks can therefore delay store-only maintenance
+phases until it returns; no append or maintenance latency bound is promised.
 
 `Sync` checks terminal health under `storeMu`, releases it for the potentially
 slow active-file synchronization while retaining `activeMu`, then checks

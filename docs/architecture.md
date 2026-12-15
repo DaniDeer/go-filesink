@@ -96,14 +96,15 @@ the current lock ownership, reservation phases, and remaining contention. The
 With buffering enabled, `activeMu` also owns the bounded byte buffer and its
 write-unit boundaries. Writes copy input while holding the existing active
 operation serialization; delivery uses the ordinary append and rotation path.
-Direct stream writes briefly nest `storeMu` across the health check, any
-automatic rotation, and the active append so a concurrent store-only terminal
-verdict cannot race a successful byte count. Record writes retain identity and
+Direct stream writes hold `storeMu` across the health check, any automatic
+rotation, and the active append so a concurrent store-only terminal verdict
+cannot race a successful byte count. A stalled file append can delay
+store-only maintenance until it returns. Record writes retain identity and
 size verification and rollback under the same `activeMu` then `storeMu` order.
 Neither mode holds operation locks during long archive compression or recovery
-streams. No second storage engine or outer operation lock is introduced. Optional
-timed delivery adds one joined timer goroutine per sink only when `MaxDelay` is
-positive. Direct mode adds no delivery scheduling resource.
+streams. No second storage engine or outer operation lock is introduced.
+Optional timed delivery adds one joined timer goroutine per sink only when
+`MaxDelay` is positive. Direct mode adds no delivery scheduling resource.
 
 ## Record integrity decision
 

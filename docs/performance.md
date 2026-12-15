@@ -144,7 +144,7 @@ Median average `ns/op` at `GOMAXPROCS=1` / `2`, with a fixed 8 KiB byte
 buffer. “Ack” stops timing after successful memory acceptance and excludes
 the final flush. “Complete” includes the final `Flush` and does not call `Sync`.
 
-| Input | Direct | Record rollback | External byte buffer, complete | Native buffer, ack | Native buffer, complete | Native buffer + record, complete |
+| Input | Direct | Record mode, successful write | External byte buffer, complete | Native buffer, ack | Native buffer, complete | Native buffer + record, complete |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 128 B | 352 / 357 | 1,501 / 1,622 | 24 / 33 | 80 / 105 | 81 / 92 | 100 / 123 |
 | 1 KiB | 480 / 492 | 1,615 / 1,646 | 155 / 169 | 216 / 220 | 211 / 209 | 350 / 337 |
@@ -152,7 +152,8 @@ the final flush. “Complete” includes the final `Flush` and does not call `Sy
 
 “Complete” times the final `Flush`; “Ack” stops timing after
 successful in-memory acceptance and flushes outside the timed interval. Record
-mode pays for active identity and size checks even when a write succeeds.
+mode pays for active identity and size checks on successful writes; these
+benchmarks do not inject partial writes and therefore do not measure rollback.
 Native buffering improves measured acknowledgement latency over direct
 delivery, while complete delivery remains similar to a direct write for larger
 units. A plain external `bufio.Writer` is faster for these small synthetic
@@ -162,13 +163,13 @@ boundaries, which ordinary byte buffering does not.
 Candidate median allocated bytes per operation, again ordered by the path
 columns above (\`GOMAXPROCS=1\` / \`2\`):
 
-| Input | Direct | Record rollback | External complete | Native ack | Native complete | Native + record |
+| Input | Direct | Record mode, successful write | External complete | Native ack | Native complete | Native + record |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 128 B | 0 / 0 | 512 / 512 | 0 / 0 | 17 / 17 | 17 / 17 | 25 / 25 |
 | 1 KiB | 0 / 0 | 512 / 512 | 0 / 0 | 15 / 15 | 15 / 15 | 81 / 81 |
 | 4 KiB | 0 / 0 | 512 / 512 | 0 / 0 | 12 / 12 | 12 / 12 | 276 / 276 |
 
-\`allocs/op\` was zero for the listed paths except record rollback (3) and
+\`allocs/op\` was zero for the listed paths except successful record-mode writes (3) and
 4 KiB native-buffer plus record mode (1). These are Go benchmark amortized
 allocation reports, not process allocation rates.
 
@@ -278,9 +279,9 @@ for procs in 1 2; do
 done
 ```
 
-Candidate-only delivery, JSON, and rotation paths used five 10,000-operation
-runs at each `GOMAXPROCS` value. The broad `BenchmarkFilesink` benchmark is
-not included: after its fixture was corrected to create the archive root
+Candidate-only delivery, JSON, and segment-aware rotation paths used five
+10,000-operation runs at each `GOMAXPROCS` value. The broad `BenchmarkFilesink`
+benchmark is not included: after its fixture was corrected to create the archive root
 before `Open`, a one-iteration retention smoke passed, while the 10,000-run
 suite was stopped before the expensive 8 MiB compression/recovery cases.
 
@@ -320,10 +321,12 @@ Median average `ns/op` (range across five runs), baseline then candidate:
 The 4 KiB/two-processor candidate median is slower, but its wide range
 overlaps the baseline range. Other medians move in both directions. The
 measurements do not establish a reproducible regression or a universal
-improvement. The candidate holds `storeMu` across the short health-check,
+improvement. The candidate holds `storeMu` across the health check,
 automatic-rotation, and active-append transaction so a store-only terminal
-verdict cannot race a successful stream write. Removing that serialization
-would reopen an ownership race; it remains part of the safety contract.
+verdict cannot race a successful stream write. A blocked filesystem append
+consequently delays store-only maintenance until it returns. Removing that
+serialization would reopen an ownership race; it remains part of the safety
+contract.
 
 ### Concurrent direct writers
 
@@ -345,20 +348,31 @@ stream path adds a mutex operation but no per-write path identity or stat
 syscall. No optimization is justified that would remove the terminal-health
 serialization.
 
-### Candidate delivery modes and rotation
+### Candidate delivery modes and segment-aware rotation
 
-Candidate-only measurements used the existing `BenchmarkDeliveryPaths` and
-`BenchmarkFilesink` tests, with 10,000 operations and five repetitions. For a
+Candidate-only `BenchmarkDeliveryPaths` measurements used 10,000 operations
+and five repetitions. For a
 1 KiB record at `GOMAXPROCS=1`, direct stream measured 971 ns/op (810–1,096),
-direct record mode 2,656 ns/op (2,347–3,123; 512 B/op, three allocations),
+direct record-mode successful writes measured 2,656 ns/op (2,347–3,123;
+512 B/op, three allocations),
 native buffer acknowledgment 1,021 ns/op (423–1,326; 1 B/op), and completed
-native buffering 340 ns/op (319–401; 1 B/op). Native record-buffer completion
-measured 567 ns/op (510–624; 67 B/op). The acknowledged-buffer timing stops
+native buffering 340 ns/op (319–401; 1 B/op). Successful native record-buffer
+completion measured 567 ns/op (510–624; 67 B/op). The acknowledged-buffer timing stops
 before the final explicit flush but includes any capacity-triggered delivery;
 the complete case includes its final flush. Neither case calls `Sync`.
+These record-mode benchmarks exercise only successful writes; they do not
+measure partial-write rollback.
 
-The compatible automatic-rotation benchmark includes the outgoing segment's
-internal `Sync` and the following write. At `GOMAXPROCS=1`, the median was
+The separate paired `BenchmarkFilesink/Rotate/Automatic` and
+`BenchmarkFilesink/Sync` measurements below are not reproduced by the
+10,000-operation command above. They came from five alternating 1,000-operation
+runs per checkout at each `GOMAXPROCS` value, using the published v0.2.0
+baseline and candidate commit `13b71a748d5cfb8ba525e8b818d4c2123c816e86`
+(tree `a967eae798432ac972660211869cb08e730e0d7f`). Candidate production source
+was unchanged from `f8fb0b854ca8b6b5b2f9a21584641cf579b4a0e9`; the later
+revision added tests only. The compatible automatic-rotation benchmark
+includes the outgoing segment's internal `Sync` and the following write. At
+`GOMAXPROCS=1`, the median was
 864 us/op (775–1,910) for the candidate and 1,781 us/op (861–1,847) for
 v0.2.0; at `GOMAXPROCS=2`, 1,766 us/op (1,256–1,830) and 1,226 us/op
 (888–1,992). The broad overlapping ranges do not establish a rotation
@@ -366,6 +380,32 @@ regression or speedup. Isolated explicit `Sync` medians were 379 us/op
 (339–406) vs 402 us/op (365–608) at one processor and 351 us/op (282–444)
 vs 356 us/op (336–437) at two processors. These storage-dependent values are
 not a consumer latency guarantee.
+
+The recorded order alternated candidate then baseline for five rounds at
+`GOMAXPROCS=1` and `2`. To reproduce the benchmark selections (the candidate
+checkout is required to include the checked-in `benchmark_test.go`):
+
+```sh
+git worktree add --detach /tmp/go-filesink-v020 f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d
+git worktree add --detach /tmp/go-filesink-e07-rotation 13b71a748d5cfb8ba525e8b818d4c2123c816e86
+for procs in 1 2; do
+  for round in 1 2 3 4 5; do
+    for checkout in /tmp/go-filesink-e07-rotation /tmp/go-filesink-v020; do
+      (cd "$checkout" && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS="$procs" \
+        go test -run '^$' -bench '^BenchmarkFilesink/Rotate/Automatic$' \
+        -benchmem -count=1 -benchtime=1000x .)
+      (cd "$checkout" && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS="$procs" \
+        go test -run '^$' -bench '^BenchmarkFilesink/Sync$' \
+        -benchmem -count=1 -benchtime=1000x .)
+    done
+  done
+done
+```
+
+The retained private raw outputs and alternating-order records are under
+`/workspace/gfsc6-private/e075-hardening-13b71a7`. Their manifest is
+`SHA256SUMS` with SHA-256
+`1c2002566bfa0f23c834fdbd963d16a6dfbe49e84359fba6bf6dc82b89d9edba`.
 
 ### Bounded buffer memory and partial-prefix work
 
@@ -439,8 +479,10 @@ for procs in 1 2; do
 done
 ```
 
-The candidate-only delivery and rotation path selection shown earlier omits
-`BenchmarkFilesink`: the measured bounded run uses those focused benchmarks.
+The candidate-only delivery and segment-aware rotation path selection shown
+earlier omits `BenchmarkFilesink`: the measured bounded run uses those focused
+benchmarks. The paired automatic-rotation and Sync values are the separate
+1,000-operation `BenchmarkFilesink` runs described above.
 The one-iteration retention smoke is not a five-run performance result. The
 10,000-iteration aggregate maintenance benchmark was stopped before the
 repeated compression/recovery cases, so those cases are not supported by this
@@ -518,9 +560,11 @@ done
 ```
 
 For candidate 1 KiB workloads, five-run medians at `GOMAXPROCS=1` / `2` were:
-direct stream 925 / 943 ns/op; direct record rollback 3,474 / 4,023 ns/op;
+direct stream 925 / 943 ns/op; direct record-mode successful write 3,474 /
+4,023 ns/op;
 native buffer acknowledgment 359 / 540 ns/op; native buffered completion 360 /
-506 ns/op; and native record-buffer completion 602 / 635 ns/op. These are
+506 ns/op; and native record-buffer successful completion 602 / 635 ns/op.
+These record-mode measurements do not exercise partial-write rollback. These are
 distinct timing boundaries: acknowledgment excludes the final explicit
 `Flush` but can include capacity-triggered delivery; completion includes the
 final `Flush`; neither requests `Sync`. Record-mode costs include verification

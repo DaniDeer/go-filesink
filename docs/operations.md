@@ -133,10 +133,13 @@ Long compression and interrupted gzip comparison run outside both operation
 locks, allowing `Write`, `Sync`, and `Rotate` to progress during those streams.
 `Sync` also releases `storeMu` while the OS synchronizes the active handle, so
 store-only maintenance transitions are not held behind that syscall.
-Setup, identity scans, publication, cleanup, and final retention still
-serialize and can delay active operations. Large archive inventories increase
-validation cost. No fairness, latency, shutdown-time, or overload bound is
-promised; see [performance results](performance.md).
+Active append calls hold `storeMu` while ordering their result against terminal
+health publication; a filesystem append that blocks can therefore delay
+store-only maintenance until it returns. Setup, identity scans, publication,
+cleanup, and final retention also serialize and can delay active operations.
+Large archive inventories increase validation cost. No fairness, latency,
+shutdown-time, or overload bound is promised; see
+[performance results](performance.md).
 
 ## Error handling
 
