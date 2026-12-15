@@ -282,3 +282,37 @@ buffer persistence across process termination, record-level
 crash atomicity, power-loss durability, or a byte-level bound on arbitrary
 retained diagnostic error objects. All public candidate APIs remain subject
 to owner PR acceptance and separate v0.3.0 release approval.
+
+## GFS-E07.5 final hardening candidate
+
+This section supersedes only the E07 candidate's pending local/hosted entries
+above; those earlier rows remain historical evidence for their stated
+revisions. The current reviewed work is on PR #36,
+`feature/record-integrity-buffered-delivery`, based on
+`64352d715c9263d8c2a4ec809e26070e5b36d5b8`. Production changes are in
+`f8fb0b854ca8b6b5b2f9a21584641cf579b4a0e9` (tree
+`d93037bdf26eaaf95a2ae38a037fa7e36cb0d952`); subsequent commits add tests,
+benchmarks, and documentation. These APIs remain an unreleased v0.3.0
+candidate, not part of v0.2.0.
+
+| Area | Evidence on this candidate | Status |
+| --- | --- | --- |
+| Record and buffered retry integrity | Existing rollback and suffix tests plus `TestBufferedRecordPartialBatchPreservesCompletedPrefixAtEveryPosition`, `TestBufferedStreamPartialOversizedUnitStaysInItsOriginalSegment`, and `TestBufferedWriteRechecksHealthBeforeAcknowledgingMemory`. The focused race selection includes partial, zero-byte, capacity, and terminal cases. | PASS: focused selection under race detector, 100 repetitions. |
+| Timer batch transitions | Absolute oldest-pending deadline is authoritative; coalesced notifications wake the worker. `TestTimedDeliveryRearmsForNewPendingBatch` and `TestOldTimerTickDoesNotFlushReplacementBatchEarly` exercise new batches and stale events. The latter test seeds current state when deliberately starting its worker late. | PASS: focused race selection, 100 repetitions. Timer expiry is a delivery attempt, not a hard deadline or delivery guarantee. |
+| Diagnostics and shutdown | Delivery failures are observed once per admitted buffered-delivery attempt, before releasing the active operation; admission rejection, direct Write errors, maintenance errors, and Close cleanup remain distinct. Tests cover terminal-health-blocked delivery, retained history, worker join, and pending Close delivery. | PASS: focused race selection, 100 repetitions, plus full race suite. Diagnostics are not lost-record counters. |
+| `slog` integration | `TestSlogJSONHandlerDeliveryModesPreserveIndependentSegments` exercises JSONHandler with derived loggers, concurrent identifiable records, record and stream modes, buffering, explicit operations, compression, and retention. `ExampleOpenManaged` compiles and runs against the public candidate API. | PASS in full canonical race suite. Logger convenience methods still do not return Handler errors. |
+| Delivery worker and scoped handles | Fifty timed Open/Close cycles each wait for the sink's delivery-worker completion signal. On Linux, fixture-owned descriptors under each test directory are checked after Close; no process-wide goroutine/handle count is used. | PASS for tested worker exits and Linux fixture descriptors only; not a general leak-freedom claim or native-handle measurement on other OSes. |
+| Direct-mode performance | Alternating five-run comparisons and candidate path benchmarks are documented in [performance](performance.md). Medians vary in both directions; several ranges are broad and overlap. | Measured, descriptive; no reproducible regression established, no statistical claim. |
+| Buffer memory and partial-prefix work | The 8 KiB payload cap can retain up to 8,192 integer boundaries (64 KiB on 64-bit systems), plus payload and allocation overhead. Synthetic one-byte repeated partial consumption exposes quadratic compaction cost at the configured maximum. | Bounded by configuration, but not a byte-level total-memory bound or constant-time partial-drain guarantee. No more complex data structure was justified by end-to-end evidence. |
+| Windows record rollback | Candidate uses a second non-append handle, verifies file identity, truncates without `O_TRUNC`, and closes owned handles. Existing native Windows CI on earlier candidate revisions exercised rollback and sharing behavior. | Final-head Windows CI is required; the replacement-path fixture establishes that the owned file remains usable after removal failure but does not classify that native removal error as a sharing violation. |
+| Actual E07 storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was not run for E07.5 because the current runtime does not provide an explicitly verified private disposable bounded filesystem. Prior C5 ENOSPC evidence does not exercise E07 record rollback or buffered delivery. | NOT RUN; native E07 storage-exhaustion acceptance remains outstanding. Do not treat injected errors or historical C5 results as a pass. |
+| Full local canonical suite | On the actual mounted `/repo` checkout with locked Nix 2.34.0 / Go 1.26.12, `GOTOOLCHAIN=local`, read-only modules, and `flake.lock` SHA-256 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. `./scripts/verify-all.sh` ran all six gates, including the complete race suite three times. | PASS: infrastructure, formatting, static analysis (0 findings), tests/coverage (90.0%), security (no vulnerabilities found by native or Windows analysis), and docs (Markdown lint, local links, strict Zensical/Mermaid staging). The opt-in storage-exhaustion test explicitly skipped because no private bounded tmpfs acknowledgement/environment was available. |
+| Go 1.26.2 | Official Linux AMD64 Go 1.26.2 archive SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` was verified before extraction. `GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=1 ./scripts/verify-native.sh` ran inside the canonical Nix environment with Go 1.26.2 explicitly first in `PATH`. | PASS: dependency verification, build, vet, and three race-enabled test repetitions on Linux AMD64. |
+| Hosted checks | Initial owner-reviewed head `aa5d62c27606c3e7b995b96382c2cd18ccf99006`, workflow [49404731647](https://github.com/DaniDeer/go-filesink/actions/runs/49404731647), passed its then-current five required jobs. Subsequent local candidate changes are not covered by that run. | PENDING on final PR head: canonical, Go 1.26.2, Linux ARM64, Windows AMD64, and macOS ARM64. |
+
+The focused and canonical statuses above are intentionally revision-specific.
+The candidate does not promise sink-owned recovery for bytes that were never
+copied into its buffer, transactional record atomicity, automatic startup
+repair, bounded delivery latency, power-loss durability, or a physical disk
+quota. Full acceptance remains subject to final-head native and hosted
+qualification and owner review.

@@ -47,7 +47,7 @@ remain deferred until concrete consumer requirements are established.
 
 The E07.1 recommendation to retain direct delivery was superseded by the
 owner's explicit authorization to develop optional record integrity and
-segment-aware buffering. The current feature branch adds opt-in
+segment-aware buffering. PR #36's unreleased candidate adds opt-in
 `WriteModeRecord`, bounded `Config.Buffer`, `Flush`, and
 `DeliveryDiagnostics` while preserving zero-value direct stream delivery.
 Candidate APIs and examples are not part of published v0.2.0. Standalone

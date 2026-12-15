@@ -55,7 +55,7 @@ fairness, latency, hard-quota, or power-loss target is claimed.
 
 ## E07 delivery and integrity characterization
 
-The final-head E07 rerun compared published v0.2.0 at commit
+The prior E07 rerun compared published v0.2.0 at commit
 `f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`, tree
 `f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`, with candidate PR #36 commit
 `0c810eaa73d7e28d087fc11a0e116ff53a285437`, tree
@@ -225,3 +225,123 @@ Each matrix point has five 1,000-operation repetitions; the ranges are the
 observed run-average `ns/op` values, not confidence intervals or per-write
 latencies. The private manifest records source identities and all raw SHA-256
 values; no raw dataset is published here.
+
+## E07.5 direct-delivery and resource follow-up
+
+To investigate the direct-mode medians that were slower in some earlier
+paired rows, the common v0.2.0-compatible harness was rerun on published
+v0.2.0 (`f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d`, tree
+`f2a1ce21dd9f11b2ef8a20e09ef9c932af28a81a`) and PR #36 head
+`13b71a748d5cfb8ba525e8b818d4c2123c816e86` (tree
+`a967eae798432ac972660211869cb08e730e0d7f`). The production source in that
+head is identical to commit `f8fb0b854ca8b6b5b2f9a21584641cf579b4a0e9`, tree
+`d93037bdf26eaaf95a2ae38a037fa7e36cb0d952`; the later head changes in this
+measurement set are tests and benchmarks only. The shared compatibility
+harness SHA-256 is
+`5775a592429f5c57747df51c6a4720b3b02b1c7e4c5037486c5658f6454025eb`.
+
+Environment: Linux AMD64, kernel `6.18.64`, Intel Xeon Platinum 8573C, a
+four-CPU cgroup quota, 32 GiB memory limit, and `/repo` on the container's
+OverlayFS. The locked Nix 2.34.0 / Go 1.26.12 environment used
+`GOTOOLCHAIN=local`, read-only modules, the existing `flake.lock` (SHA-256
+`87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`), and
+`GOMAXPROCS=1` or `2`. Benchmark rounds alternated candidate then baseline,
+with five 10,000-operation runs per point. Runs were not race-instrumented.
+The harness validates accepted byte totals and exact stored bytes. Values are
+Go run-average `ns/op`, not per-write percentiles. The shared guest produced
+outliers; these are descriptive medians and ranges, not significance tests.
+
+### Paired direct writes and JSON delivery
+
+Median average `ns/op` (range across five runs), baseline then candidate:
+
+| Workload | GOMAXPROCS | v0.2.0 | Candidate |
+| --- | ---: | ---: | ---: |
+| 128 B direct | 1 | 712 (600–2,065) | 633 (578–680) |
+| 1 KiB direct | 1 | 1,102 (949–1,131) | 985 (960–1,988) |
+| 4 KiB direct | 1 | 2,292 (2,187–2,518) | 2,151 (1,830–2,480) |
+| 128 B direct | 2 | 621 (615–706) | 634 (613–653) |
+| 1 KiB direct | 2 | 1,156 (1,031–2,168) | 1,034 (953–1,966) |
+| 4 KiB direct | 2 | 2,535 (2,157–4,545) | 3,375 (1,891–7,570) |
+| `slog.JSONHandler` direct | 1 | 973 (914–1,213) | 1,021 (851–1,215) |
+| `slog.JSONHandler` direct | 2 | 929 (852–1,184) | 996 (938–1,003) |
+
+The 4 KiB/two-processor candidate median is slower, but its wide range
+overlaps the baseline range. Other medians move in both directions. The
+measurements do not establish a reproducible regression or a universal
+improvement. The candidate holds `storeMu` across the short health-check,
+automatic-rotation, and active-append transaction so a store-only terminal
+verdict cannot race a successful stream write. Removing that serialization
+would reopen an ownership race; it remains part of the safety contract.
+
+### Concurrent direct writers
+
+Median average `ns/op` for 1 KiB writes (range across five runs):
+
+| GOMAXPROCS | Producers | v0.2.0 | Candidate |
+| ---: | ---: | ---: | ---: |
+| 1 | 1 | 1,101 (899–1,316) | 1,377 (1,066–1,697) |
+| 1 | 4 | 956 (896–1,198) | 1,052 (919–1,773) |
+| 1 | 16 | 812 (811–1,155) | 917 (890–1,603) |
+| 2 | 1 | 1,171 (1,009–1,452) | 1,120 (1,045–2,641) |
+| 2 | 4 | 1,487 (1,278–1,827) | 1,454 (1,142–3,137) |
+| 2 | 16 | 1,341 (1,269–1,577) | 1,406 (1,279–5,206) |
+
+The one-processor candidate medians are somewhat higher, while the two-
+processor medians are mixed with much wider candidate outliers. This shared
+guest cannot isolate mutex cost from scheduling interference. The ordinary
+stream path adds a mutex operation but no per-write path identity or stat
+syscall. No optimization is justified that would remove the terminal-health
+serialization.
+
+### Candidate delivery modes and rotation
+
+Candidate-only measurements used the existing `BenchmarkDeliveryPaths` and
+`BenchmarkFilesink` tests, with 10,000 operations and five repetitions. For a
+1 KiB record at `GOMAXPROCS=1`, direct stream measured 971 ns/op (810–1,096),
+direct record mode 2,656 ns/op (2,347–3,123; 512 B/op, three allocations),
+native buffer acknowledgment 1,021 ns/op (423–1,326; 1 B/op), and completed
+native buffering 340 ns/op (319–401; 1 B/op). Native record-buffer completion
+measured 567 ns/op (510–624; 67 B/op). The acknowledged-buffer timing stops
+before the final explicit flush but includes any capacity-triggered delivery;
+the complete case includes its final flush. Neither case calls `Sync`.
+
+The compatible automatic-rotation benchmark includes the outgoing segment's
+internal `Sync` and the following write. At `GOMAXPROCS=1`, the median was
+864 us/op (775–1,910) for the candidate and 1,781 us/op (861–1,847) for
+v0.2.0; at `GOMAXPROCS=2`, 1,766 us/op (1,256–1,830) and 1,226 us/op
+(888–1,992). The broad overlapping ranges do not establish a rotation
+regression or speedup. Isolated explicit `Sync` medians were 379 us/op
+(339–406) vs 402 us/op (365–608) at one processor and 351 us/op (282–444)
+vs 356 us/op (336–437) at two processors. These storage-dependent values are
+not a consumer latency guarantee.
+
+### Bounded buffer memory and partial-prefix work
+
+With an 8 KiB byte capacity, `TestBufferedBytesAndBoundaryMetadataStayWithinConfiguredCapacity`
+fills the buffer with 8,192 one-byte units and verifies both slice capacities
+stay within the configured maximum. On 64-bit targets the worst-case boundary
+backing array is 8,192 `int` values (64 KiB), in addition to the 8 KiB payload
+buffer and slice/allocation overhead. The byte limit does not imply the same
+total-memory limit. Typical 128 B, 1 KiB, and 4 KiB benchmark units require
+fewer boundaries; candidate allocation data is recorded above and in the
+private raw results.
+
+`BenchmarkPartialBufferCompaction` isolates repeated one-byte consumption
+from an in-memory batch. At `GOMAXPROCS=1`, five runs of 100 complete drains
+measured medians of 19.7 us for 128 units, 0.99 ms for 1,024 units, and
+32.5 ms for 8,192 units. This fault-path synthetic workload excludes file I/O
+and demonstrates quadratic copy/metadata adjustment when every retry advances
+only one byte. Such repeated short progress is pathological; no additional
+buffer-offset data structure was added without representative end-to-end
+evidence. The configured byte capacity bounds the data involved, but callers
+should not treat the current compaction path as constant-time.
+
+Raw result files and exact environment manifest are retained privately at
+`/workspace/gfsc6-private/e075-hardening-13b71a7`. The directory includes the
+full five-run source outputs, ordering files, candidate-path measurements, and
+the partial-compaction benchmark. Its `SHA256SUMS` file has SHA-256
+`1c2002566bfa0f23c834fdbd963d16a6dfbe49e84359fba6bf6dc82b89d9edba`;
+incomplete exploratory runs are separated under `incomplete/` and are
+excluded from the reported tables. No private raw measurements are in the
+public repository.

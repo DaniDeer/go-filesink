@@ -21,9 +21,9 @@ go get github.com/DaniDeer/go-filesink@v0.2.0
 The earlier v0.1.0 release remains available and supports the manual API with
 caller-managed maintenance.
 
-This feature branch also contains candidate record-integrity and buffered
-delivery APIs for a possible v0.3.0. They are not available from the published
-v0.2.0 module or install command shown here.
+PR #36's unreleased v0.3.0 candidate also contains optional record-integrity
+and buffered-delivery APIs. They are not available from the published v0.2.0
+module or the install command shown here.
 
 ## Quick start
 
@@ -91,8 +91,8 @@ The E07 candidate API adds optional record-unit rollback and bounded native
 segment-aware buffering without changing the zero-value direct-delivery mode.
 Buffered `Write` acknowledgment means bytes were copied into sink-owned
 memory, not that they reached the file or durable storage. See the candidate
-contracts on the feature branch's [usage](docs/usage.md) and
-[operations](docs/operations.md) pages; they are not part of v0.2.0.
+contracts on the [usage](docs/usage.md) and [operations](docs/operations.md)
+pages; they are not part of v0.2.0.
 
 ## Operating limits
 

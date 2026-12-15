@@ -886,6 +886,12 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 	}
 
 	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
+	// The worker starts after batch B in this test to model a delayed
+	// notification consumer. Seed it from the authoritative current state as
+	// Open's already-running worker would have observed through notifications.
+	sink.activeMu.Lock()
+	sink.signalDeliveryState(true)
+	sink.activeMu.Unlock()
 	go runDeliveryTimer(time.Hour, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
 	if got := awaitValue(t, timer.resets); got < 50*time.Minute || got > time.Hour {
 		t.Fatalf("batch B timer duration = %s, want its absolute deadline", got)
@@ -1203,7 +1209,11 @@ func TestBufferedWriteRechecksHealthBeforeAcknowledgingMemory(t *testing.T) {
 	}
 	cause := errors.New("maintenance could not verify active ownership")
 	sink.storeMu.Lock()
-	sink.failActiveLocked("maintain", cause)
+	if err := sink.failActiveLocked("maintain", cause); !errors.Is(err, ErrFailed) || !errors.Is(err, cause) {
+		sink.storeMu.Unlock()
+		sink.activeMu.Unlock()
+		t.Fatalf("publish terminal maintenance failure = %v", err)
+	}
 	sink.storeMu.Unlock()
 	n, err := sink.writeBufferedLocked([]byte("later\n"))
 	sink.activeMu.Unlock()
