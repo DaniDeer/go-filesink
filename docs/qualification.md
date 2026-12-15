@@ -310,6 +310,24 @@ candidate, not part of v0.2.0.
 | Go 1.26.2 | Official Linux AMD64 Go 1.26.2 archive SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` was verified before extraction. `GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=1 ./scripts/verify-native.sh` ran inside the canonical Nix environment with Go 1.26.2 explicitly first in `PATH`. | PASS: dependency verification, build, vet, and three race-enabled test repetitions on Linux AMD64. |
 | Hosted checks | Initial owner-reviewed head `aa5d62c27606c3e7b995b96382c2cd18ccf99006`, workflow [49404731647](https://github.com/DaniDeer/go-filesink/actions/runs/49404731647), passed its then-current five required jobs. Subsequent candidate revisions require their own current-head checks. | Revision-specific: use PR #36's check rollup for the current head; no later status is inferred from the initial run. |
 
+The opt-in bounded-storage run was executed at source commit
+`cf8b467cadd6e4f018c6a1d540a31e781822aa4f`, tree
+`c75ff6d59d52bc23d402a81a8acb7e731837f023`, with
+`GO_FILESINK_C5_BOUNDED_TMPFS=/dev/shm` and
+`GO_FILESINK_C5_BOUNDED_TMPFS_PRIVATE_ACK=private-disposable-verified`:
+
+```sh
+nix develop --no-update-lock-file path:/repo# --command go test -race -v -count=1 \
+  -timeout=3m -run '^TestBoundedStorageExhaustion$' .
+```
+
+The command was run in the existing non-privileged container whose Docker IPC
+mode is `private` and whose `/dev/shm` is a private 64 MiB tmpfs. The exact
+output and environment record are retained privately under
+`/workspace/gfsc6-private/e075-hardening-40fa7e4/storage-e07`; its
+`SHA256SUMS` manifest SHA-256 is
+`7eed787e4338d237232c32ff5ad5b19c9e06270438398681d27f69a9ff22055d`.
+
 The focused and canonical statuses above are intentionally revision-specific.
 The candidate does not promise sink-owned recovery for bytes that were never
 copied into its buffer, transactional record atomicity, automatic startup
