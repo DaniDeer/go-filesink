@@ -38,6 +38,20 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
+      - name: Identify installed Nix version
+        id: nix-version
+        run: echo "version=$(nix --version | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore/save canonical Nix store
+        id: nix-store-cache
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        continue-on-error: true
+        with:
+          primary-key: nix-devshell-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ steps.nix-version.outputs.version }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**/*.nix') }}
+          # Only trusted default-branch runs populate the shared cache. Pull
+          # request workflows can restore the matching main cache read-only.
+          save: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+
       - name: Run canonical quality gate
         run: |
           nix develop --no-update-lock-file \
