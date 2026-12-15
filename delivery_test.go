@@ -801,6 +801,14 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			if err := sink.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
 	sink.bufferPolicy.MaxDelay = time.Hour
 	writes := make(chan string, 4)
 	sink.activeMu.Lock()
@@ -809,8 +817,6 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 	sink.activeMu.Unlock()
 	timer := newControlledMaintenanceTimer(time.Hour)
 	stop, done, control := make(chan struct{}), make(chan struct{}), make(chan deliveryTimerState, 1)
-	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
-
 	if n, err := sink.Write([]byte("batch-a\n")); n != 8 || err != nil {
 		t.Fatalf("batch A Write = (%d, %v)", n, err)
 	}
@@ -835,12 +841,8 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 		t.Fatal("replacement batch did not receive a new deadline")
 	}
 
+	sink.deliveryStop, sink.deliveryDone, sink.deliveryControl = stop, done, control
 	go runDeliveryTimer(time.Hour, func(time.Duration) maintenanceTimer { return timer }, stop, done, control, sink.runTimedDelivery)
-	t.Cleanup(func() {
-		if err := sink.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	if got := awaitValue(t, timer.resets); got < 50*time.Minute || got > time.Hour {
 		t.Fatalf("batch B timer duration = %s, want its absolute deadline", got)
 	}
@@ -861,6 +863,7 @@ func TestOldTimerTickDoesNotFlushReplacementBatchEarly(t *testing.T) {
 	if err := sink.Close(); err != nil {
 		t.Fatal(err)
 	}
+	closed = true
 	awaitSignal(t, done)
 	assertContents(t, dir, "active", "batch-a\njoined\nbatch-b\n")
 }
@@ -1186,6 +1189,14 @@ func TestPendingDeliveryBlockedByTerminalHealthIsObservedOncePerRequest(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
+			closed := false
+			t.Cleanup(func() {
+				if !closed {
+					if err := sink.Close(); err != nil {
+						t.Error(err)
+					}
+				}
+			})
 			if n, err := sink.Write([]byte("pending\n")); n != 8 || err != nil {
 				t.Fatalf("buffered Write = (%d, %v)", n, err)
 			}
@@ -1202,6 +1213,7 @@ func TestPendingDeliveryBlockedByTerminalHealthIsObservedOncePerRequest(t *testi
 			if err := sink.Close(); !errors.Is(err, ErrFailed) {
 				t.Fatalf("Close after blocked %s = %v", operation.name, err)
 			}
+			closed = true
 		})
 	}
 }
@@ -1283,7 +1295,10 @@ func TestOversizedBufferedUnitsRotateOnlyBetweenUnits(t *testing.T) {
 }
 
 func TestBufferedBytesAndBoundaryMetadataStayWithinConfiguredCapacity(t *testing.T) {
-	const capacity = 32
+	// An 8 KiB payload cap can retain 8,192 one-byte Write boundaries. On
+	// 64-bit targets that upper-bound case uses 64 KiB of int boundary payload,
+	// separately from the 8 KiB byte buffer and slice allocation overhead.
+	const capacity = 8 << 10
 	sink, err := Open(Config{
 		Filename: filepath.Join(testDir(t), "active"),
 		Buffer:   BufferPolicy{MaxBytes: capacity},
