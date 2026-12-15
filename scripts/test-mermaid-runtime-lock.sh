@@ -20,6 +20,24 @@ kill_owned_fixture() {
     fi
 }
 
+wait_for_process_exit() {
+    local pid="$1"
+    local attempts=0
+    while ((attempts < 1000)); do
+        local state
+        state="$(ps -p "$pid" -o stat= 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ -z "$state" || "$state" == Z* ]]; then
+            wait "$pid" 2>/dev/null || true
+            return 0
+        fi
+        ((attempts += 1))
+        sleep 0.01
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    return 1
+}
+
 cleanup() {
     touch "$TASK_TMP/release-build" "$TASK_TMP/release-command"
     if [[ -n "$TERM_ALLOW_EXIT" ]]; then
@@ -32,10 +50,10 @@ cleanup() {
         kill_owned_fixture TERM "$TERM_CHILD_PID"
     fi
     if [[ -n "$FIRST_PID" ]]; then
-        wait "$FIRST_PID" 2>/dev/null || true
+        wait_for_process_exit "$FIRST_PID" || true
     fi
     if [[ -n "$TERM_WRAPPER_PID" ]]; then
-        wait "$TERM_WRAPPER_PID" 2>/dev/null || true
+        wait_for_process_exit "$TERM_WRAPPER_PID" || true
     fi
     if [[ -n "$TERM_CHILD_PID" ]]; then
         kill_owned_fixture KILL "$TERM_CHILD_PID"
