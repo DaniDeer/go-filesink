@@ -2,11 +2,12 @@
 
 ## Published releases
 
-v0.1.0 and v0.2.0 are published, qualified standalone Go module releases. Their
-tag identities, module distribution evidence, and historical checks remain in
-the [release record](release.md). The latest published version is v0.2.0.
+v0.1.0, v0.2.0, and v0.3.0 are published, qualified standalone Go module
+releases. Their tag identities, module distribution evidence, and historical
+checks remain in the [release record](release.md). The latest accepted release
+is v0.3.0.
 
-## v0.3.0 candidate
+## Maintenance status
 
 The E07 record-integrity and buffered-delivery implementation was accepted and
 merged through [PR #36](https://github.com/DaniDeer/go-filesink/pull/36).
@@ -20,13 +21,11 @@ stream behavior by default. Detailed revision-specific evidence and limits
 are in the [qualification](qualification.md) and
 [performance](performance.md) records.
 
-The v0.3.0 candidate is on `main` but has not been published. The current
-preparation baseline is `107f78811743a0940d4fb727cd4987f54844468f`, tree
-`f6550647e06741ba9fdc0a314ef196f678907c05`. Its merged-main workflow
-[49509792209](https://github.com/DaniDeer/go-filesink/actions/runs/49509792209)
-passed canonical quality, minimum-Go compatibility, all three native jobs,
-and Pages deployment. Publication still requires separate owner approval.
-See [release preparation](release.md#v030-release-preparation-draft).
+The v0.3.0 release is accepted for standalone use and ready for go-logx
+integration. The project is in consumer-driven maintenance mode: defect
+corrections, security updates, justified dependency maintenance, and separately
+approved consumer-driven improvements are in scope. Release identity and
+post-publication evidence are in the [release record](release.md#v030-release-record).
 
 ## Consumer integration
 
@@ -36,9 +35,8 @@ from the [integration draft](integration/go-logx.md). The standalone release
 is independent of that integration decision. No go-logx or hyperv-connect
 changes are included here.
 
-GFS-11/GLX-06 consumer implementation has not started. It remains separate
-work after the owner resolves E04; this standalone release preparation does
-not authorize consumer changes.
+go-logx GLX-06 integration remains separate work. This repository's release
+does not authorize changes to go-logx or hyperv-connect.
 
 ## Deferred research backlog
 
@@ -56,7 +54,10 @@ them only when the stated consumer evidence and owner approval exist.
 
 Adaptive buffering has no separate issue: current configuration already provides a fixed bounded buffer and optional delay, while #38 covers a measured metadata/compaction question. No consumer evidence currently justifies adaptive policy or its additional scheduling complexity.
 
-The deferred topics are not v0.3.0 release blockers. Activation requires a concrete consumer use case and separate owner-approved design/implementation scope. Issue #25 remains focused on inventory and reservation-scan scaling.
+These nine research issues remain deferred, not release blockers. Activation
+requires the concrete consumer evidence stated above and separate owner-approved
+design/implementation scope. No additional feature work is implied by
+maintenance mode.
 
 Current qualification limits include an E07 inode-exhaustion subtest skipped
 because no safely bounded inode mount was available, incomplete extended native

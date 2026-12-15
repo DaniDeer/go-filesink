@@ -62,8 +62,10 @@ type DeliveryDiagnostics struct {
 The package also exports `ErrFailed` for terminal active-file failure and
 `ErrRetentionUnsatisfied` for a nonterminal retention shortfall. See
 [operations](operations.md) for behavioral contracts. The
-[published v0.2.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0)
-documents the current API, including managed maintenance. The earlier
+[published v0.3.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0)
+documents the current API, including record delivery and buffering. The
+[v0.2.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0)
+documents the prior API, including managed maintenance. The earlier
 [v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
 documents the manual-only maintenance release.
 
@@ -77,9 +79,8 @@ triggers automatic rotation, the outgoing segment is synchronized as part of
 that rotation. `Sync` flushes first,
 `Rotate` flushes before changing segments, `Maintain` does not flush, and
 buffered `Close` attempts final delivery before releasing the handle. These
-additive APIs are implemented on `main` as the unreleased v0.3.0 candidate and
-are not part of published v0.2.0. Their acceptance does not constitute
-publication approval.
+additive APIs are included in published v0.3.0. Their release does not
+constitute go-logx integration approval; consumer decisions remain separate.
 
 ## Ownership overview
 
@@ -198,8 +199,8 @@ are not a physical disk quota.
 
 The Alternative C synchronization architecture and E07 record-integrity and
 buffered-delivery implementation are accepted for standalone use within the
-revision-specific evidence in [qualification](qualification.md). This does
-not itself authorize the v0.3.0 release.
+revision-specific evidence in [qualification](qualification.md). The accepted
+v0.3.0 publication is recorded in [release.md](release.md).
 Cross-process coordination, hostile
 directory mutation, arbitrary network filesystems, unbounded latency,
 continuous quotas, and power-loss durability are outside that qualification.

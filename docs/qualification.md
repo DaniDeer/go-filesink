@@ -6,23 +6,24 @@ on 2026-12-13 within the limitations recorded here and published as v0.2.0
 after separate owner release approval. It does not constitute go-logx
 integration approval.
 
-## Current E07 acceptance status
+## Current v0.3.0 acceptance status
 
 The E07 record-integrity and buffered-delivery implementation was accepted and
-merged through [PR #36](https://github.com/DaniDeer/go-filesink/pull/36).
-Final PR head `080f868885bd38734c852362cd1b2cba30b57c54` has tree
+merged through [PR #36](https://github.com/DaniDeer/go-filesink/pull/36), and
+published as v0.3.0 at commit `6e8d48f3608a62b76b2065c082b23ab7bf5e5a2b`,
+tree `8119aa8de564be5a9bace122880e88617272780d`. Final PR head
+`080f868885bd38734c852362cd1b2cba30b57c54` has tree
 `7a35e87401f9ad80f8f51afa17a7c1bdd9ad801a`; merge commit
-`be6b63b16be93427c62cba01789f2a93badb3595` has the same tree. The subsequent
-current main baseline is `107f78811743a0940d4fb727cd4987f54844468f`, tree
-`f6550647e06741ba9fdc0a314ef196f678907c05`. Main workflow
-[49509792209](https://github.com/DaniDeer/go-filesink/actions/runs/49509792209)
+`be6b63b16be93427c62cba01789f2a93badb3595` has the same tree. The current
+release main workflow
+[49525175037](https://github.com/DaniDeer/go-filesink/actions/runs/49525175037)
 passed the canonical six-gate Linux job, Go 1.26.2 compatibility, native Linux
 ARM64, Windows AMD64, and macOS ARM64 jobs, followed by successful Pages
 deployment. The canonical race suite reported 90.3% statement coverage. The
 opt-in bounded-storage test skipped because its explicit private tmpfs
 acknowledgement was not set. CodeQL workflow
-[49509791583](https://github.com/DaniDeer/go-filesink/actions/runs/49509791583)
-also passed. These current-main results supersede the earlier PR #36 rows
+[49525174772](https://github.com/DaniDeer/go-filesink/actions/runs/49525174772)
+also passed. These release results supersede the earlier PR #36 rows
 below that say corrected-head checks were pending. Historical rows retain the
 evidence and limitations at the revisions they describe.
 
@@ -132,12 +133,15 @@ packaging; its Python dependency set comes from the already locked
 MIT-licensed. Its pinned UI package uses an unpkg fallback for Mermaid if no
 global Mermaid object exists. Our Nix packaging narrowly patches that fallback
 to resolve the local versioned bundle against Zensical's site-root URL. The
-documentation gate stages the standalone Mermaid 12.4.1 bundle from the exact
-npm source archive and SHA-256 pin in
+pinned Zensical UI package installs the standalone Mermaid 12.4.1 bundle from
+the exact npm source archive and SHA-256 pin in
 [`nix/mermaid-runtime.nix`](https://github.com/DaniDeer/go-filesink/blob/main/nix/mermaid-runtime.nix)
-before lint and site generation. The selected browser bundle has no static or
-dynamic module imports; its optional Worker path is used by ELK layouts, which
-these flowchart and sequence diagrams do not request. The separate ESM
+beside the patched UI bundle. Zensical 0.1.6 copies packaged theme assets into
+the generated site; the documentation gate verifies that the generated runtime
+and notices exactly match the pinned package. This avoids source-tree staging
+and requires no lifecycle wrapper. The selected browser bundle has no static
+or dynamic module imports; its optional Worker path is used by ELK layouts,
+which these flowchart and sequence diagrams do not request. The separate ESM
 distribution has chunks and is not used. On 2026-12-14, all six current
 diagrams were rendered from revision `aa08846cae8eefe4ef708190a14af2441d9ac136`
 in Chromium 156.0.8078.79 on Linux. The local preview server sent this policy:
@@ -160,6 +164,41 @@ itself is MIT-licensed under the root
 [`LICENSE`](https://github.com/DaniDeer/go-filesink/blob/main/LICENSE), added in PR #9 and merged at
 `70237cff28a47c53b39fc86feac7ca153538c5ec`. License selection is distinct
 from release-publication approval.
+
+PR #42 replaces source-tree staging with declarative package integration. The
+pinned Zensical UI derivation installs the exact Mermaid bundle alongside its
+patched JavaScript assets. Zensical 0.1.6 copies packaged theme assets into
+generated sites; the documentation gate compares the output bundle, MIT
+license, and third-party notices byte-for-byte with the pinned runtime package.
+The candidate build left the documentation source tree free of staged runtime
+assets. Chromium rendered the concurrency diagram from a nested generated-site
+page and requested the versioned runtime from the local site asset path. This
+was a desktop dark-theme view only and does not establish mobile rendering.
+
+The local six-gate run was executed before commit creation with repository HEAD
+`7aa65ed300a5b29781d384fc8cb046ffc5e0c402` and the candidate's eight tracked
+changes in the worktree. Those exact tracked sources form tree
+`901c30e625295d2d5337bf77241c2cb6ecfa68c2`, later committed as
+`6d26099c42d95434ecbfdff911f7174c84116152`; there were no additional source
+changes in the tested checkout. The command was
+`nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`
+with Nix 2.34.0 and Go 1.26.12 on Linux AMD64. All six gates passed, race tests
+reported 90.3% statement coverage, lint reported zero issues, and native and
+Windows vulnerability analysis found no vulnerabilities. The opt-in bounded
+tmpfs test was not part of this documentation-tooling qualification.
+
+Hosted workflow [49592563855](https://github.com/DaniDeer/go-filesink/actions/runs/49592563855)
+on `6d26099c42d95434ecbfdff911f7174c84116152` passed canonical quality, Go
+1.26.2 compatibility, Linux ARM64, and Windows AMD64. Its macOS ARM64 job was
+**cancelled** after 15 minutes; this is not native macOS acceptance. Both CodeQL
+analyses passed. CodeRabbit reviewed that head and identified the shared
+`site/` output collision for concurrent local builds. Zensical 0.1.6's build
+help exposes no output-directory option; the current verification also checks
+paths under the configured `site/`. Concurrent site-generating commands in one
+checkout are therefore explicitly unsupported. Use separate checkouts for
+parallel work; no lock, process supervisor, or per-run staging is used. Hosted
+jobs have separate workspaces. This workflow qualifies only the named tree; every later PR revision needs
+its own hosted checks.
 
 ## Canonical engineering checks
 
@@ -200,8 +239,8 @@ the [release record](release.md).
 
 PR #31 added `OpenManaged(config, interval)` over the existing `*Sink` and a
 bounded `MaintenanceDiagnostics` snapshot. At that release baseline, manual
-`Open` without the later E07 timed-delivery option created no worker. The E07
-candidate can separately start a delivery timer when `Buffer.MaxDelay` is
+`Open` without the later E07 timed-delivery option created no worker. The v0.3.0
+delivery policy can separately start a delivery timer when `Buffer.MaxDelay` is
 positive. The managed worker is periodic-only, fixed-delay, and instance-local; it does
 not run an initial or final pass, react to rotations, or use a global
 scheduler. The corrected PR head was
@@ -217,7 +256,7 @@ tree `9c29475bf0b2809befbfd97d15b06559af25d2f3`. It merged as
 | Worker completion | Fifty managed Open/Close cycles each waited for that sink's `maintenanceDone` channel | PASS for tested worker exits; this did not independently measure process goroutines, descriptors, or native handles |
 | Managed acquisition/close cost | `BenchmarkManagedOpenCloseOverhead`, five runs of 100 iterations, Go 1.26.12, Linux AMD64, Nix 2.34.0, four-CPU quota; manual median 25.215 µs/op, managed median 26.836 µs/op. Managed cases used 46 vs 39 allocations/op and about 550 additional bytes/op. | Measured descriptive startup/join cost only; not a steady-state or statistical claim |
 | Bounded-storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was skipped because this runtime did not provide a separately verified disposable bounded filesystem. Existing C5 bounded-storage evidence is unchanged. | NOT RUN for this milestone |
-| Local canonical verification | Nix 2.34.0 / Go 1.26.12 on Linux AMD64; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` | PASS; all six gates, 90.4% coverage, no vulnerabilities found. A subsequent documentation-only rerun passed Markdown lint, local links, strict site build, and Mermaid staging. |
+| Local canonical verification | Nix 2.34.0 / Go 1.26.12 on Linux AMD64; `nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh` | PASS; all six gates, 90.4% coverage, no vulnerabilities found. A subsequent documentation-only rerun passed Markdown lint, local links, and the strict site build using the then-current Mermaid staging approach. PR #42 replaces that staging approach with a pinned Zensical UI asset integration; see the current documentation-tooling note above. |
 | Hosted final PR checks | PR #31 head `0eaaf497c99a215ee9ea0b9a7bef43cb4dd5880e`, workflow [49311136558](https://github.com/DaniDeer/go-filesink/actions/runs/49311136558) | PASS: canonical quality, Go 1.26.2 Linux AMD64, native Linux ARM64, Windows AMD64, and macOS ARM64. CodeQL and CodeRabbit passed; Pages was correctly skipped on the feature branch. |
 | Merged-main validation | Main commit `39821522f358bb6b7cb389ff110070f13ba525f4`, tree `9c29475bf0b2809befbfd97d15b06559af25d2f3`; workflow [49316927289](https://github.com/DaniDeer/go-filesink/actions/runs/49316927289) | PASS: canonical quality, Go 1.26.2 compatibility, all three native platform jobs, and GitHub Pages deployment. |
 
@@ -307,15 +346,15 @@ confirms that the still-owned active file remains usable; it does not identify
 the removal error as a sharing violation. Windows passed on pre-correction head
 `f7fe697`; that result remains evidence for that revision only. The first two
 failed Windows results remain historical and are not counted as acceptance.
-The focused timer and retry corrections require fresh final-head validation.
-The macOS job on `f7fe697` was cancelled after 15 minutes without executing
-steps. At that time, native Windows and macOS results for the corrected head
-were pending; both were later accepted on merged main as recorded above. The
-unreleased implementation does not establish a bounded delivery deadline,
+At that historical review point, focused timer/retry revalidation and final
+native results were still pending. The macOS job on `f7fe697` was cancelled
+after 15 minutes without executing steps. Native Windows and macOS results for
+the corrected head were later accepted on merged main as recorded above. The
+v0.3.0 implementation does not establish a bounded delivery deadline,
 buffer persistence across process termination, record-level
 crash atomicity, power-loss durability, or a byte-level bound on arbitrary
 retained diagnostic error objects. The implementation is now owner-accepted;
-publication still requires separate v0.3.0 release approval.
+this section's earlier checkpoint preceded separate v0.3.0 release approval.
 
 ## GFS-E07.5 final hardening evidence (historical review record)
 
@@ -327,8 +366,8 @@ on PR #36,
 `64352d715c9263d8c2a4ec809e26070e5b36d5b8`. Production changes were in
 `f8fb0b854ca8b6b5b2f9a21584641cf579b4a0e9` (tree
 `d93037bdf26eaaf95a2ae38a037fa7e36cb0d952`); subsequent commits added tests,
-benchmarks, and documentation. The APIs were later accepted and merged, but
-remain unpublished and are not part of v0.2.0.
+benchmarks, and documentation. The APIs were later accepted, merged, and
+published in v0.3.0; they are not part of v0.2.0.
 
 | Area | Evidence on this candidate | Status |
 | --- | --- | --- |
@@ -339,11 +378,11 @@ remain unpublished and are not part of v0.2.0.
 | Delivery worker and scoped handles | Fifty timed Open/Close cycles each wait for the sink's delivery-worker completion signal. `TestLifecycleReturnsFileOwnership` checks owned file handles and fixture-scoped Linux descriptors. The previous process-wide goroutine-count assertion was removed as scheduling-sensitive. | PASS for worker completion and scoped handle checks only; no process-wide goroutine stability claim, general leak-freedom claim, or native-handle measurement on other OSes. |
 | Direct-mode performance | Alternating five-run comparisons and candidate path benchmarks are documented in [performance](performance.md). Medians vary in both directions; several ranges are broad and overlap. | Measured, descriptive; no reproducible regression established, no statistical claim. |
 | Buffer memory and partial-prefix work | The 8 KiB payload cap can retain up to 8,192 integer boundaries (64 KiB on 64-bit systems), plus payload and allocation overhead. Synthetic one-byte repeated partial consumption exposes quadratic compaction cost at the configured maximum. | Bounded by configuration, but not a byte-level total-memory bound or constant-time partial-drain guarantee. No more complex data structure was justified by end-to-end evidence. |
-| Windows record rollback | The implementation uses a second non-append handle, verifies file identity, truncates without `O_TRUNC`, and closes owned handles. The replacement-path fixture establishes that the owned file remains usable after removal failure but does not classify that native removal error as a sharing violation. | Native Windows checks passed on merged main in workflow [49509792209](https://github.com/DaniDeer/go-filesink/actions/runs/49509792209). The fixture's narrower error-classification limitation remains. |
+| Windows record rollback | The implementation uses a second non-append handle, verifies file identity, truncates without `O_TRUNC`, and closes owned handles. The replacement-path fixture establishes that the owned file remains usable after removal failure but does not classify that native removal error as a sharing violation. | Native Windows checks passed on merged main in workflow [49525175037](https://github.com/DaniDeer/go-filesink/actions/runs/49525175037). The fixture's narrower error-classification limitation remains. |
 | Actual E07 storage exhaustion | The opt-in `TestBoundedStorageExhaustion` was explicitly run against the verified container-private `/dev/shm` tmpfs: 64 MiB total, initially all free, 4,363,247 inodes (not exhausted), Docker IPC mode `private`, non-privileged container. It observed native ENOSPC for direct stream append (524,288-byte positive prefix), record append (528,359-byte prefix then exact verified rollback), buffered stream delivery (524,288-byte prefix, exact 1,572,864-byte retained suffix, retry and subsequent rotation), and gzip-stage creation/streaming with raw preservation and retry. | PASS for the exercised byte-exhaustion paths. The optional rotation inode-exhaustion subtest skipped because no safely bounded small-inode mount was configured; the millions of `/dev/shm` inodes were not consumed. The canonical suite still skips this opt-in test unless its explicit environment acknowledgement is set. |
-| Full local canonical suite | On the actual mounted `/repo` checkout with locked Nix 2.34.0 / Go 1.26.12, `GOTOOLCHAIN=local`, read-only modules, and `flake.lock` SHA-256 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. `./scripts/verify-all.sh` ran all six gates, including the complete race suite three times. | PASS: infrastructure, formatting, static analysis (0 findings), tests/coverage (90.0%), security (no vulnerabilities found by native or Windows analysis), and docs (Markdown lint, local links, strict Zensical/Mermaid staging). The opt-in storage-exhaustion test explicitly skipped because no private bounded tmpfs acknowledgement/environment was available. |
+| Full local canonical suite | On the actual mounted `/repo` checkout with locked Nix 2.34.0 / Go 1.26.12, `GOTOOLCHAIN=local`, read-only modules, and `flake.lock` SHA-256 `87226b507e2c572753dca129852f012e69359c1a18acb7f10dc617862537fee4`. `./scripts/verify-all.sh` ran all six gates, including the complete race suite three times. | PASS: infrastructure, formatting, static analysis (0 findings), tests/coverage (90.0%), security (no vulnerabilities found by native or Windows analysis), and docs (Markdown lint, local links, strict Zensical build and exact generated Mermaid runtime/license checks; the Mermaid asset staging implementation used at that historical revision is replaced by PR #42). The opt-in storage-exhaustion test explicitly skipped because no private bounded tmpfs acknowledgement/environment was available. |
 | Go 1.26.2 | Official Linux AMD64 Go 1.26.2 archive SHA-256 `990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282` was verified before extraction. `GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=1 ./scripts/verify-native.sh` ran inside the canonical Nix environment with Go 1.26.2 explicitly first in `PATH`. | PASS: dependency verification, build, vet, and three race-enabled test repetitions on Linux AMD64. |
-| Hosted checks | The initial owner-reviewed head `aa5d62c27606c3e7b995b96382c2cd18ccf99006` and earlier revisions have their own workflow records above. | Current merged-main acceptance is workflow 49509792209 and is summarized at the top of this qualification record; earlier-head results are not substituted for it. |
+| Hosted checks | The initial owner-reviewed head `aa5d62c27606c3e7b995b96382c2cd18ccf99006` and earlier revisions have their own workflow records above. | Current merged-main acceptance is workflow 49525175037 and is summarized at the top of this qualification record; earlier-head results are not substituted for it. |
 
 The opt-in bounded-storage run was executed at source commit
 `cf8b467cadd6e4f018c6a1d540a31e781822aa4f`, tree
@@ -367,9 +406,9 @@ The focused and canonical statuses above are intentionally revision-specific.
 The accepted implementation does not promise sink-owned recovery for bytes
 that were never copied into its buffer, transactional record atomicity,
 automatic startup repair, bounded delivery latency, power-loss durability, or
-a physical disk quota. Use the current merged-main workflow cited above for
-present hosted acceptance; v0.3.0 publication remains a separate owner
-decision.
+a physical disk quota. Use the current release workflow cited above for
+present hosted acceptance. The v0.3.0 publication is recorded in
+[release.md](release.md).
 
 ### Final review hardening follow-up
 

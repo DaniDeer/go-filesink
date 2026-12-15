@@ -76,11 +76,11 @@
         ];
 
       zensicalPackage =
-        system:
+        system: mermaidRuntime:
         let
           goPkgs = import nixpkgs-go { inherit system; };
         in
-        goPkgs.callPackage ./nix/zensical.nix { };
+        goPkgs.callPackage ./nix/zensical.nix { inherit mermaidRuntime; };
     in
     {
       packages = forAllSystems (
@@ -96,7 +96,7 @@
             pathsToLink = [ "/bin" ];
           };
 
-          zensical = zensicalPackage system;
+          zensical = zensicalPackage system mermaidRuntime;
 
           mermaid-runtime = mermaidRuntime;
         }

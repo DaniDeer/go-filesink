@@ -9,5 +9,6 @@ Start with [usage and configuration](usage.md), then see
 [architecture](architecture.md) and [storage and recovery](storage-recovery.md)
 pages explain ownership and filesystem assumptions.
 
-This site documents the accepted standalone Alternative C design. The
-go-logx integration proposal remains a separate owner-review draft.
+The standalone v0.3.0 release is accepted for use and ready for go-logx
+integration. Consumer integration decisions remain in a separate owner-review
+draft; go-logx GLX-06 is separate work.

@@ -21,61 +21,28 @@ documentation lint, local links and strict site build. Keep Go module
 operations read-only and `GOTOOLCHAIN=local`. Coverage is reported against
 the 90% release target; CI does not apply an artificial threshold.
 
-For a local documentation preview, run `nix develop --no-update-lock-file
---command ./scripts/with-mermaid-runtime.sh nix run --no-update-lock-file
-path:.#zensical -- serve` from the repository root. The helper stages the
-pinned Mermaid runtime for the lifetime of the preview and removes it when the
-server exits. The strict production build uses the same helper through
+For a local documentation preview, run the packaged Zensical command from the
+repository root:
+
+```sh
+nix run --no-update-lock-file path:.#zensical -- serve
+```
+
+The strict production build uses the same package through
 `scripts/verify-documentation.sh` and is part of the canonical documentation
-gate. The helper uses an exclusive directory lock to serialize concurrent
-preview and build commands. Forced termination can leave both the staging lock
-and the staged Mermaid asset behind. It can also interrupt staging before the
-PID file or asset is created, so either may be absent. A missing file does not
-prove that the lock is stale. Inspect the remaining entries without changing
-them, then establish that no active process owns or uses the staging state:
+gate. The Nix package installs the pinned Mermaid browser bundle beside the
+Zensical UI assets. Zensical 0.1.6 copies those theme assets into the generated
+site, so preview and build do not stage files in the Markdown source tree or
+need a lifecycle wrapper.
 
-1. Use the platform process listing to check for the wrapper and checkout path,
-   and for any preview, build, or renderer process for this checkout that could
-   still use the staged asset. If the lock's
-   `docs/assets/javascripts/.mermaid-runtime.lock/pid` file exists, verify that
-   its PID and command identify the wrapper for this checkout and confirm that
-   invocation is no longer running. Do not rely on the PID alone because the
-   operating system may have reused it. If the PID file is absent, use other
-   available run records and lock-directory metadata to establish ownership.
-   Check that the lock directory contains only the expected `pid` file, or is
-   empty if staging stopped before creating it. Preserve any additional or
-   unfamiliar entry.
-2. If the staged asset
-   `docs/assets/javascripts/mermaid-12.4.1.min.js` exists, verify it is a
-   regular file, not a symlink, and compare its bytes with the pinned runtime
-   output:
-
-   ```sh
-   runtime="$(nix build --no-update-lock-file --no-link --print-out-paths path:.#mermaid-runtime)"
-   cmp docs/assets/javascripts/mermaid-12.4.1.min.js \
-     "$runtime/share/mermaid/mermaid-12.4.1.min.js"
-   ```
-
-   Corroborate the lock ownership, file identity, and modification time with
-   the abandoned wrapper invocation or available run evidence. A matching hash
-   alone does not establish ownership. The helper refuses to overwrite a
-   pre-existing asset, so preserve any file whose history or ownership is
-   ambiguous. If the asset is absent, skip this check; only recover the lock if
-   its ownership can still be established independently.
-3. Only after confirming that no process remains and establishing that each
-   existing artifact belongs to the abandoned run, remove the confirmed asset
-   if present, remove the lock's `pid` file if present, then remove the now
-   empty lock directory with `rmdir`:
-
-   ```sh
-   rm -f docs/assets/javascripts/mermaid-12.4.1.min.js
-   rm -f docs/assets/javascripts/.mermaid-runtime.lock/pid
-   rmdir docs/assets/javascripts/.mermaid-runtime.lock
-   ```
-
-   Do not use recursive removal. Restart the normal preview or documentation
-   command. If the process, ownership, or pre-existing-file checks are
-   inconclusive, stop and preserve the evidence.
+Run only one site-generating Zensical command at a time in a checkout. The
+build CLI has no output-directory option, and the repository's build and
+verification commands use the configured shared `site/` directory. Concurrent
+build, preview, or verification commands in the same checkout are unsupported:
+one clean build could replace output while another command is validating or
+serving it. Use independent checkouts for parallel documentation work. Hosted
+jobs already use separate workspaces. This project does not serialize local
+commands with a lock or process wrapper.
 
 ## Pinned toolchain and devcontainer updates
 
@@ -103,20 +70,20 @@ Use concise Mermaid code fences beside the authoritative Markdown contracts.
 When an architecture or synchronization contract changes, update the affected
 diagram and its explanatory text in the same change. Keep diagrams readable at
 phone width and verify them in the Zensical preview. Zensical UI 0.0.45 loads
-Mermaid from unpkg when no global is present. The Nix packaging applies a
-narrow patch to load Mermaid from the site root instead. `nix/mermaid-runtime.nix`
-pins Mermaid 12.4.1 and its npm source archive hash; the preview and
-documentation gate stage its standalone browser bundle locally, so the
-generated site needs no Mermaid CDN. To update it, change the exact package
-version and source hash, inspect the bundle for dynamically loaded chunks or
-assets, and update the version-dependent reference consistently in
-`nix/mermaid-runtime.nix`, the local URL patch in `nix/zensical.nix`,
-`scripts/with-mermaid-runtime.sh`, `scripts/verify-documentation.sh`,
-`scripts/test-mermaid-runtime-lock.sh`, `.gitignore`, this guide, and
-`docs/qualification.md`. Update the applicable Mermaid license and
-third-party notices under `docs/third-party/` as well. Then run the canonical
-documentation checks and verify browser rendering with external network access
-blocked. Do not add a mutable alias, Node.js toolchain, or alternate renderer.
+Mermaid from unpkg when no global is present. The Nix packaging patches that
+fallback to a site-local URL and installs the pinned runtime bundle beside the
+UI assets. Zensical 0.1.6 copies packaged theme assets into the generated site;
+the documentation gate verifies the bundle and notices against the pinned
+runtime output. No Mermaid CDN or source-tree staging is needed. To update
+Mermaid, change the exact package version and source hash, inspect the bundle
+for dynamically loaded chunks or assets, and update the version-dependent
+reference consistently in `nix/mermaid-runtime.nix`, the local URL patch and
+runtime installation in `nix/zensical.nix`, `flake.nix`,
+`scripts/verify-documentation.sh`, this guide, and `docs/qualification.md`.
+Update applicable Mermaid license and third-party notices under
+`docs/third-party/` as well. Then run the canonical documentation checks and
+verify browser rendering with external network access blocked. Do not add a
+mutable alias, Node.js toolchain, or alternate renderer.
 
 See [architecture](docs/architecture.md),
 [operations](docs/operations.md),

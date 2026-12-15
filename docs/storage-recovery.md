@@ -59,7 +59,7 @@ flowchart TD
 
 ## Write-unit integrity and memory buffering
 
-The E07 implementation on `main` (unreleased v0.3.0 candidate) treats one call
+The E07 implementation included in published v0.3.0 treats one call
 to `Write` as one format-neutral write unit. The default `WriteModeStream`
 returns the file API's accepted prefix.
 `WriteModeRecord` verifies the active file identity and size before and after a

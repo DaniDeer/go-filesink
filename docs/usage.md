@@ -3,14 +3,14 @@
 ## Install
 
 ```sh
-go get github.com/DaniDeer/go-filesink@v0.2.0
+go get github.com/DaniDeer/go-filesink@v0.3.0
 ```
 
 The module path is `github.com/DaniDeer/go-filesink`; import it as package
-`filesink`. The [published v0.2.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0)
+`filesink`. The [published v0.3.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0)
 documents the current API. The earlier published v0.1.0 release supports
 `Open`, `Write`, `Sync`, `Rotate`, `Maintain`, and `Close`, with maintenance
-scheduling exclusively caller-managed. The v0.2.0 release adds
+scheduling exclusively caller-managed. The v0.2.0 release added
 `OpenManaged` and `MaintenanceDiagnostics`.
 
 ## Acquire a sink
@@ -46,22 +46,24 @@ are disabled unless supplied.
 | `Retention.MaxTotalBytes` | Logical bytes in completed archives; zero disables it. |
 | `Gzip` | Enables raw archive compression during explicit or scheduled `Maintain`; default false. |
 
-The merged E07 implementation adds `WriteMode` and `Buffer` fields on `main`.
-They are not present in the published v0.2.0 API shown above. The direct
-v0.2.0 installation retains stream-mode, unbuffered delivery.
+Published v0.3.0 adds `WriteMode` and `Buffer` fields. They are not present in
+the v0.2.0 API. The v0.2.0 installation retains stream-mode, unbuffered
+delivery.
 
 ## Managed maintenance
 
-The following API and example are included in the published v0.2.0 release.
-They require v0.2.0 or newer; they are not available in v0.1.0. See the
-[versioned Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0).
+Managed maintenance first appeared in v0.2.0 and is included in v0.3.0. See
+the [current v0.3.0 Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0).
 
-`Open` remains fully manual and creates no timer or worker. To opt in to
-instance-local fixed-delay maintenance, use `OpenManaged` with a positive
-interval. Its first pass starts after one interval; the next delay begins
-after the previous pass completes. There is no default interval, initial
-pass, rotation trigger, or shutdown pass. Explicit `Maintain` remains
-available in either mode.
+`Open` remains fully manual and creates no maintenance worker. A positive
+`Buffer.MaxDelay` separately enables a delivery timer; it does not schedule
+maintenance. To opt in to instance-local fixed-delay maintenance, use
+`OpenManaged` with a positive interval. Its first pass starts after one
+interval; the next delay begins after the previous pass completes. There is no
+default interval, initial pass, rotation trigger, or shutdown pass. Explicit
+`Maintain` remains available in either mode. A sink may use both managed
+maintenance and timed buffered delivery; these are separate workers with
+independent schedules.
 
 ```go
 import (
@@ -92,7 +94,10 @@ wrapped errors from admitted `Maintain` executions. A successful pass does
 not clear prior failures, and the snapshot remains available after Close.
 Admission rejections are not executions. The number of retained error values
 is bounded; arbitrary error values do not have a byte-level memory bound.
-`Close` reports resource-cleanup errors only.
+`Close` does not report maintenance failures. In buffered mode it may return a
+final-delivery error as well as a resource-cleanup error; pending bytes that
+still fail delivery are discarded when ownership ends. In direct mode, `Close`
+only releases resources. It does not separately `Sync` or call `Maintain`.
 
 Negative limits are invalid. An oversized `Write` may occupy a whole segment;
 the next nonempty write rotates first.
@@ -116,10 +121,10 @@ methods such as `logger.Info` do not return handler errors. If delivery errors
 must be observed, call `handler.Handle` at an explicit boundary or wrap the
 writer with an application-owned error-reporting path.
 
-## Unreleased v0.3.0 candidate: record integrity and native buffering
+## v0.3.0 record integrity and native buffering
 
-These APIs are merged to `main` for the unreleased v0.3.0 candidate; the
-published v0.2.0 module does not include them. `WriteModeStream` remains the zero value.
+These APIs are included in published v0.3.0; the v0.2.0 module does not
+include them. `WriteModeStream` remains the zero value.
 `WriteModeRecord` treats each `Write` call as one whole unit and attempts to
 truncate an unresolved partial append back to the verified pre-write size.
 It returns `(0, err)` only when the old size is re-established. If file
@@ -141,7 +146,7 @@ explicit flushing or another operation is an acceptable delivery schedule.
 An individual unit larger than the capacity bypasses the buffer and keeps the
 selected write mode's count semantics.
 
-| Candidate field | Zero value | Unit and effect |
+| Field | Zero value | Unit and effect |
 | --- | --- | --- |
 | `WriteMode` | `WriteModeStream` | `WriteModeRecord` enables verified in-process rollback for one `Write` unit. |
 | `Buffer.MaxBytes` | `0` | Bytes. Zero preserves direct delivery; positive values bound pending copied payload bytes. |
