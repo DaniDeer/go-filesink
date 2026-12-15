@@ -6,27 +6,21 @@
 
 An explicitly owned rotating file writer for Go. It provides accurate
 `io.Writer` byte counts, no-replace rotation, archive recovery, compression,
-and retention. The published v0.2.0 release adds opt-in managed maintenance
-while retaining the manual `Open` API. The E07 record-integrity and
-buffered-delivery implementation has been accepted and merged to `main` for
-the unreleased v0.3.0 candidate; v0.2.0 remains the latest published version.
-Production code uses only the Go standard library.
+and retention. The published v0.3.0 release adds opt-in record-integrity and
+bounded buffered delivery while retaining direct stream delivery and the
+manual `Open` API. Production code uses only the Go standard library.
 
 ## Install
 
-Install the published v0.2.0 release with:
+Install the published v0.3.0 release with:
 
 ```sh
-go get github.com/DaniDeer/go-filesink@v0.2.0
+go get github.com/DaniDeer/go-filesink@v0.3.0
 ```
 
-The earlier v0.1.0 release remains available and supports the manual API with
-caller-managed maintenance.
-
-The unreleased v0.3.0 candidate adds optional record-integrity and buffered
-delivery APIs. They are not available from the published v0.2.0 module or the
-install command shown here. See the [v0.3.0 release preparation](docs/release.md#v030-release-preparation-draft)
-for the candidate API and its limits.
+The earlier v0.1.0 and v0.2.0 releases remain available. Release identity and
+post-publication distribution evidence are recorded in the
+[release record](docs/release.md).
 
 ## Quick start
 
@@ -71,10 +65,11 @@ func main() {
 
 `Open` requires an existing trusted parent directory and acquires the file
 immediately. A single owner must control that active path, including aliases.
-With the published v0.2.0 API, `Write` reports bytes accepted by the file API;
-it never replays a partial write. `Sync` requests synchronization of the active
-file. `Close` releases the handle and returns its cached cleanup result; it
-does not call `Sync` or `Maintain`.
+By default, `Write` reports bytes accepted by the file API; record mode can
+request verified in-process rollback, and buffered mode acknowledges bytes
+copied into bounded sink-owned memory. `Sync` requests synchronization after
+pending buffered delivery succeeds. `Close` releases the handle and returns
+its cached cleanup result; it does not call `Maintain`.
 
 ## Capabilities
 
@@ -90,12 +85,11 @@ does not call `Sync` or `Maintain`.
   recovery-comparison streams.
 - Use as an `io.Writer`, including with `slog.NewJSONHandler`.
 
-The unreleased v0.3.0 candidate adds optional record-unit rollback and bounded
-native segment-aware buffering without changing the zero-value direct-delivery
-mode. Buffered `Write` acknowledgment means bytes were copied into sink-owned
-memory, not that they reached the file or durable storage. See the accepted
-candidate contracts on the [usage](docs/usage.md) and
-[operations](docs/operations.md) pages; they are not part of v0.2.0.
+Record mode adds optional record-unit rollback, and `BufferPolicy` provides
+bounded native segment-aware buffering without changing the zero-value direct
+delivery mode. Buffered `Write` acknowledgment means bytes were copied into
+sink-owned memory, not that they reached the file or durable storage. See the
+[usage](docs/usage.md) and [operations](docs/operations.md) contracts.
 
 ## Operating limits
 
@@ -105,7 +99,7 @@ candidate contracts on the [usage](docs/usage.md) and
 - Rotation and gzip publication require same-filesystem no-replace hard-link
   support. Unsupported operations fail safely.
 - Manual `Open` leaves maintenance scheduling and errors to the caller.
-  `OpenManaged` owns one maintenance worker per sink. An optional candidate
+  `OpenManaged` owns one maintenance worker per sink. An optional
   `Buffer.MaxDelay` adds a separate delivery timer. `Close` stops and joins
   enabled sink-owned workers, including timed delivery workers. Neither mode
   performs implicit initial or shutdown maintenance.
@@ -128,7 +122,8 @@ candidate contracts on the [usage](docs/usage.md) and
 - [Architecture](docs/architecture.md)
 - [Storage and recovery](docs/storage-recovery.md)
 - [Qualification and performance](docs/qualification.md)
-- [Published v0.2.0 Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0)
+- [Published v0.3.0 Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0)
+- [Historical v0.2.0 Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0)
 - [Historical v0.1.0 Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0)
 - [Contributing](CONTRIBUTING.md)
 

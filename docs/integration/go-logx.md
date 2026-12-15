@@ -24,7 +24,7 @@ migration. These are consumer inputs, not go-filesink defaults.
 | Five backups | `Retention.MaxBackups = 5` | Decide whether logical byte limits are also needed. |
 | 30-day age | `Retention.MaxAge = 30 * 24 * time.Hour` | Preserve the rotation timestamp policy. |
 | Gzip | `Config.Gzip` | Preserve compression policy and select `OpenManaged` or caller-owned explicit maintenance. |
-| 8 KiB buffering | Caller-owned `bufio.Writer` with published v0.2.0; the accepted E07 implementation on `main` for the unpublished v0.3.0 candidate adds `Config.Buffer`. | Choose one buffer owner, record boundaries, acknowledgment contract, diagnostic handling, and flush-before-sync behavior after a release exposing the API is available. |
+| 8 KiB buffering | Caller-owned `bufio.Writer` with v0.2.0; published v0.3.0 adds native `Config.Buffer`. | Choose one buffer owner, record boundaries, acknowledgment contract, diagnostic handling, and flush-before-sync behavior for the consumer integration. |
 
 Legacy timestamped archives remain outside go-filesink's private archive
 namespace and retention inventory. Do not copy, adopt, or delete them without
@@ -64,6 +64,6 @@ Measure the actual consumer workload before setting one. The high-backlog
 inventory cost and temporary raw-plus-stage storage requirement must be part
 of that assessment.
 
-E07 record-integrity and segment-aware buffer APIs are accepted and merged to
-`main` for the unpublished v0.3.0 candidate. They do not change the published
-v0.2.0 consumer surface or settle go-logx's buffering policy.
+E07 record-integrity and segment-aware buffer APIs are published in v0.3.0.
+They do not change the v0.2.0 consumer surface or settle go-logx's buffering
+policy. Go-logx integration decisions and GLX-06 remain separate work.

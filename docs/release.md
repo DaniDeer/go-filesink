@@ -104,17 +104,21 @@ The v0.1.0 release, tag, and historical qualification remain unchanged; see
 [its release record](https://github.com/DaniDeer/go-filesink/releases/tag/v0.1.0)
 and the [historical v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0).
 
-## v0.3.0 release preparation draft
+## v0.3.0 release record
 
-**Status: unpublished candidate.** The E07 implementation was accepted and
-merged in PR #36. The current preparation baseline is main
-`107f78811743a0940d4fb727cd4987f54844468f`, tree
-`f6550647e06741ba9fdc0a314ef196f678907c05`. This is a release-preparation
-reference, not the final tag target: the reviewed documentation PR must first
-merge, and the owner must separately approve publication. Do not install
-`@v0.3.0` or claim module verification until the tag exists.
+The owner published v0.3.0 on 2026-12-15. It is the accepted standalone
+release and is ready for go-logx integration; that integration remains a
+separate project decision.
 
-### Proposed release notes
+- Release: [v0.3.0](https://github.com/DaniDeer/go-filesink/releases/tag/v0.3.0)
+- Published: `2026-12-15T11:16:53Z` (published release; not a draft or prerelease).
+- Tag and main commit: `6e8d48f3608a62b76b2065c082b23ab7bf5e5a2b`.
+- Tree: `8119aa8de564be5a9bace122880e88617272780d`.
+- Main qualification workflow [49525175037](https://github.com/DaniDeer/go-filesink/actions/runs/49525175037): canonical quality, Go 1.26.2 compatibility, Linux ARM64, Windows AMD64, macOS ARM64, and GitHub Pages all passed.
+- CodeQL workflow [49525174772](https://github.com/DaniDeer/go-filesink/actions/runs/49525174772) passed.
+- Module identity is `github.com/DaniDeer/go-filesink`, minimum Go is 1.26.2, license is MIT, and production code has no third-party module dependencies.
+
+### Release notes
 
 **go-filesink v0.3.0** adds optional record-integrity delivery and bounded
 segment-aware buffering while preserving direct `io.Writer` stream delivery
@@ -156,11 +160,11 @@ as the zero-value default.
 
 #### Qualification
 
-The merged implementation passed the canonical six-gate workflow, Go 1.26.2
-compatibility, native Linux ARM64, Windows AMD64, and macOS ARM64 checks on
-main workflow [49509792209](https://github.com/DaniDeer/go-filesink/actions/runs/49509792209).
+The release passed the canonical six-gate workflow, Go 1.26.2 compatibility,
+native Linux ARM64, Windows AMD64, and macOS ARM64 checks on main workflow
+[49525175037](https://github.com/DaniDeer/go-filesink/actions/runs/49525175037).
 The race suite reported 90.3% statement coverage. The opt-in bounded-storage
-test was skipped on this run because its explicit private-tmpfs
+test was skipped on that workflow because its explicit private-tmpfs
 acknowledgement was not set. Earlier E07 byte-exhaustion tests passed in the
 verified private Linux tmpfs for direct append, record rollback, buffered
 suffix recovery, and gzip-stage cases; the bounded inode-exhaustion subtest
@@ -170,15 +174,39 @@ measurements, remain incomplete. Paired performance results are descriptive
 and do not establish universal improvement. See the
 [qualification](qualification.md) and [performance](performance.md) records.
 
-### Post-publication v0.3.0 verification
+#### Owner-executed distribution verification
 
-After the owner publishes the exact tag, repeat the disposable-consumer and
-distribution procedure below with `version=v0.3.0`; before then, retain the
-published v0.2.0 examples as historical evidence. The public-API smoke program
-in this v0.3.0 subsection applies to the published v0.3.0 module and must not
-be run as a published-module check before that tag exists. The reusable
-procedure later in this page is version-generic and currently uses v0.2.0 as
-its example version. Run each version's program in its own fresh consumer
+The owner independently verified publication from the go-logx Codespace
+(Go 1.26.12, Linux AMD64) using disposable consumer modules, fresh isolated
+module caches, `GOWORK=off`, `GOTOOLCHAIN=local`,
+`GOPROXY=https://proxy.golang.org`, `GONOPROXY=none`,
+`GOSUMDB=sum.golang.org`, `GONOSUMDB=none`, and no local replacement or direct
+VCS download fallback.
+
+- Exact v0.3.0 acquisition and `go mod verify` passed. The public proxy served
+  `.info`, `.mod`, and `.zip` with HTTP 200. Checksum database lookup and
+  Merkle tile requests returned HTTP 200. The proxy checksum-forwarding
+  endpoint returned HTTP 404; direct `sum.golang.org` verification then
+  succeeded. This was checksum database traffic, not VCS fallback.
+- Module `Sum`: `h1:4mVTG9X9PS0O3qb9fyVsdHEz0KoBJCRP0s0ZNhlCxtY=`.
+  `GoModSum`: `h1:EITvK1BrtVGx/wkNiTiR02Dd4Ga7JKMlvtKFbXx+hlE=`.
+- Module ZIP: 226287 bytes; SHA-256
+  `e6daa94c8c02037d56e9f7b6fee41d982a99d9c01eff5b203ed565465b088434`.
+- The owner extracted the smoke program below from the checksum-verified
+  module's `docs/release.md` and ran it unchanged with
+  `go run -mod=readonly .`. It passed and verified 100 total output bytes:
+  `stream.log` 14, `record.log` 14, `buffered.log` 16, `slog.jsonl` 48, and
+  `managed-v0.3.log` 8. This covered exact file contents, accepted writes,
+  explicit Flush and Sync, slog JSONHandler, managed acquisition, and zero
+  failure diagnostic snapshots after Close. It does not repeat internal
+  fault-injection qualification or scheduled-maintenance timing tests.
+- The owner checked the versioned [v0.3.0 Go Reference page](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0): HTTP 200 and HTML entries for `WriteModeRecord`, `BufferPolicy`, `Flush`, `DeliveryDiagnostics`, `OpenManaged`, and `MaintenanceDiagnostics`, plus version and MIT text checks. This is owner-executed HTML availability and symbol/text evidence; it does not claim stronger rendered-page or license metadata inspection.
+
+#### Reusable post-publication verification
+
+For a future release, set `version` to the exact published tag and run these
+checks only after publication. The v0.3.0 values above are completed evidence,
+not pending steps. Run each version's program in its own fresh consumer
 module and temporary directory. Keep each cleanup trap active through that
 program's `go run .`; exiting its subshell removes only that procedure's
 module directory and cache. Use the same TLS and
@@ -372,7 +400,7 @@ subshell and exit it after completion.
 
    ```sh
    set -eu
-   version=v0.2.0
+   version=v0.3.0
    work="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-module-smoke.XXXXXX")"
    work="$(cd -P "$work" && pwd -P)"
    module_cache="$work/.module-cache"
@@ -503,7 +531,7 @@ subshell and exit it after completion.
    ```sh
    (
    set -eu
-   version=v0.2.0
+   version=v0.3.0
    verify="$(mktemp -d "${TMPDIR:-/tmp}/go-filesink-module-checksum.XXXXXX")"
    verify="$(cd -P "$verify" && pwd -P)"
    export GOMODCACHE="$verify/.module-cache"
@@ -556,11 +584,11 @@ subshell and exit it after completion.
    direct VCS module-download fallback or local replacements.
 
 4. Verify the version-specific Go Reference page at
-   `https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.2.0` (replace the
-   version for a later release). Confirm module identity, version, public API,
-   and the displayed license name; a version-specific license link alone does
-   not establish the rendered license name. If indexing is unavailable, record
-   that rather than creating another tag.
+   `https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0` (replace with
+   the exact version for a later release). Confirm module identity, version,
+   public API, and the displayed license name; a version-specific license link
+   alone does not establish the rendered license name. If indexing is
+   unavailable, record that rather than creating another tag.
 
 5. Remove only the disposable directories and caches created by these checks.
    Preserve unrelated files.

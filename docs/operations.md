@@ -2,33 +2,30 @@
 
 `Open` leaves maintenance scheduling and error reporting to the caller. The
 opt-in `OpenManaged` constructor owns one fixed-delay maintenance worker for
-that sink. The candidate E07 delivery policy is separate: a configured
+that sink. The E07 delivery policy is separate: a configured
 `Buffer.MaxDelay` owns one instance-local delivery timer, while a zero delay
 leaves buffered delivery to explicit operations. Neither scheduler is global,
 and neither mode runs implicit initial or final maintenance.
 
 The zero value of `MaintenanceDiagnostics` reports no observed maintenance
 failure. `OpenManaged` rejects an interval less than or equal to zero before
-acquiring the active file. E07 delivery APIs described below are implemented
-on `main` for the unpublished v0.3.0 candidate; they are not in the published
-v0.2.0 module.
+acquiring the active file. The E07 delivery APIs described below are included
+in the published v0.3.0 module.
 
 | Method | Contract |
 | --- | --- |
 | `Write(p)` | With zero buffer capacity, returns the file API's accepted prefix. With buffering, complete `Write` units are copied into sink-owned bounded memory and acknowledged before file delivery; an oversized unit bypasses the buffer and returns the file API count. Record mode attempts verified rollback of a partial unit. No mode replays accepted file bytes. |
-| `Flush()` | Unreleased v0.3.0 E07 API. Delivers pending buffered units to the active file without separately synchronizing the active file. If delivery triggers automatic rotation, the outgoing segment is synchronized as part of that rotation. In direct mode it performs no file write, while still applying lifecycle and terminal-health checks. |
+| `Flush()` | v0.3.0 API. Delivers pending buffered units to the active file without separately synchronizing the active file. If delivery triggers automatic rotation, the outgoing segment is synchronized as part of that rotation. In direct mode it performs no file write, while still applying lifecycle and terminal-health checks. |
 | `Sync()` | Delivers pending buffered units first, then requests active-file synchronization. It holds `activeMu` to keep the owned handle stable, checks terminal health under `storeMu` before and after the OS call, and does not hold `storeMu` across that call. It does not sync directory metadata. |
 | `Rotate()` | Delivers pending buffered units first. Delivery may itself rotate one or more completed units before a later delivery error; such an error prevents only this explicit rotation from starting. Otherwise it syncs and publishes a nonempty active segment using no-replace publication, then acquires a replacement. Empty rotation is a no-op. It does not run maintenance. |
 | `Maintain()` | Synchronously recovers recognized interrupted gzip states, compresses eligible members of the finite initial work set, validates final inventory, applies retention, and returns the final policy result. It is single-flight per sink. It does not flush active buffered units. |
 | `OpenManaged(config, interval)` | Acquires the same `*Sink` as `Open`, then schedules a synchronous `Maintain` after each fixed delay. The interval must be positive. The first pass starts after one interval; each later delay starts after the preceding scheduled pass completes. |
 | `MaintenanceDiagnostics()` | Returns a race-safe value snapshot of admitted failed maintenance executions. The saturating count, first error, and latest error persist across successful passes and `Close`. |
-| `DeliveryDiagnostics()` | Unreleased v0.3.0 E07 API. Returns a race-safe saturating count and first/latest errors for failed buffered delivery attempts. It remains available after `Close`; the count is not a lost-byte or lost-record count. |
+| `DeliveryDiagnostics()` | v0.3.0 API. Returns a race-safe saturating count and first/latest errors for failed buffered delivery attempts. It remains available after `Close`; the count is not a lost-byte or lost-record count. |
 | `Close()` | Stops admission, stops and joins enabled workers, drains admitted operations, attempts final buffered delivery when configured, closes the active handle once, and returns the same cached result. In buffered mode the result joins final delivery and cleanup errors; pending bytes that still fail delivery are discarded when ownership ends. It does not separately synchronize the active file or maintain. Final delivery that triggers automatic rotation synchronizes the outgoing segment as part of that rotation. |
 
-The E07 APIs in this table are merged and implemented on `main` but remain
-unpublished. The published v0.2.0 module remains the authoritative API for
-installed consumers until a later release is separately approved and
-published.
+The E07 APIs in this table are included in published v0.3.0. See the
+[release record](release.md) for publication and consumer acceptance evidence.
 
 ## Integrity and acknowledgment modes
 
