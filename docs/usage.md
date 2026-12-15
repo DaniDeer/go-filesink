@@ -55,12 +55,15 @@ delivery.
 Managed maintenance first appeared in v0.2.0 and is included in v0.3.0. See
 the [current v0.3.0 Go API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.3.0).
 
-`Open` remains fully manual and creates no timer or worker. To opt in to
-instance-local fixed-delay maintenance, use `OpenManaged` with a positive
-interval. Its first pass starts after one interval; the next delay begins
-after the previous pass completes. There is no default interval, initial
-pass, rotation trigger, or shutdown pass. Explicit `Maintain` remains
-available in either mode.
+`Open` remains fully manual and creates no maintenance worker. A positive
+`Buffer.MaxDelay` separately enables a delivery timer; it does not schedule
+maintenance. To opt in to instance-local fixed-delay maintenance, use
+`OpenManaged` with a positive interval. Its first pass starts after one
+interval; the next delay begins after the previous pass completes. There is no
+default interval, initial pass, rotation trigger, or shutdown pass. Explicit
+`Maintain` remains available in either mode. A sink may use both managed
+maintenance and timed buffered delivery; these are separate workers with
+independent schedules.
 
 ```go
 import (
@@ -91,7 +94,10 @@ wrapped errors from admitted `Maintain` executions. A successful pass does
 not clear prior failures, and the snapshot remains available after Close.
 Admission rejections are not executions. The number of retained error values
 is bounded; arbitrary error values do not have a byte-level memory bound.
-`Close` reports resource-cleanup errors only.
+`Close` does not report maintenance failures. In buffered mode it may return a
+final-delivery error as well as a resource-cleanup error; pending bytes that
+still fail delivery are discarded when ownership ends. In direct mode, `Close`
+only releases resources. It does not separately `Sync` or call `Maintain`.
 
 Negative limits are invalid. An oversized `Write` may occupy a whole segment;
 the next nonempty write rotates first.
