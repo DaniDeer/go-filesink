@@ -46,9 +46,9 @@ are disabled unless supplied.
 | `Retention.MaxTotalBytes` | Logical bytes in completed archives; zero disables it. |
 | `Gzip` | Enables raw archive compression during explicit or scheduled `Maintain`; default false. |
 
-The E07 feature branch adds candidate `WriteMode` and `Buffer` fields. They
-are not present in the published v0.2.0 API shown above. The direct v0.2.0
-installation retains stream-mode, unbuffered delivery.
+The merged E07 implementation adds `WriteMode` and `Buffer` fields on `main`.
+They are not present in the published v0.2.0 API shown above. The direct
+v0.2.0 installation retains stream-mode, unbuffered delivery.
 
 ## Managed maintenance
 
@@ -116,10 +116,10 @@ methods such as `logger.Info` do not return handler errors. If delivery errors
 must be observed, call `handler.Handle` at an explicit boundary or wrap the
 writer with an application-owned error-reporting path.
 
-## Candidate record integrity and native buffering
+## Unreleased v0.3.0 candidate: record integrity and native buffering
 
-These APIs are the unreleased v0.3.0 candidate on PR #36; the published v0.2.0
-module does not include them. `WriteModeStream` remains the zero value.
+These APIs are merged to `main` for the unreleased v0.3.0 candidate; the
+published v0.2.0 module does not include them. `WriteModeStream` remains the zero value.
 `WriteModeRecord` treats each `Write` call as one whole unit and attempts to
 truncate an unresolved partial append back to the verified pre-write size.
 It returns `(0, err)` only when the old size is re-established. If file

@@ -77,8 +77,9 @@ triggers automatic rotation, the outgoing segment is synchronized as part of
 that rotation. `Sync` flushes first,
 `Rotate` flushes before changing segments, `Maintain` does not flush, and
 buffered `Close` attempts final delivery before releasing the handle. These
-additive APIs are the unreleased v0.3.0 candidate on PR #36 and are not part of
-published v0.2.0.
+additive APIs are implemented on `main` as the unreleased v0.3.0 candidate and
+are not part of published v0.2.0. Their acceptance does not constitute
+publication approval.
 
 ## Ownership overview
 
@@ -195,9 +196,10 @@ are not a physical disk quota.
 
 ## Qualification scope
 
-The Alternative C synchronization architecture is accepted for standalone use
-within the evidence in [qualification](qualification.md). This refers to the
-qualified concurrency design, not the record-mode rollback option above.
+The Alternative C synchronization architecture and E07 record-integrity and
+buffered-delivery implementation are accepted for standalone use within the
+revision-specific evidence in [qualification](qualification.md). This does
+not itself authorize the v0.3.0 release.
 Cross-process coordination, hostile
 directory mutation, arbitrary network filesystems, unbounded latency,
 continuous quotas, and power-loss durability are outside that qualification.

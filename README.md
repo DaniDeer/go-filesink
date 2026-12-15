@@ -7,8 +7,10 @@
 An explicitly owned rotating file writer for Go. It provides accurate
 `io.Writer` byte counts, no-replace rotation, archive recovery, compression,
 and retention. The published v0.2.0 release adds opt-in managed maintenance
-while retaining the manual `Open` API. Production code uses only the Go
-standard library.
+while retaining the manual `Open` API. The E07 record-integrity and
+buffered-delivery implementation has been accepted and merged to `main` for
+the unreleased v0.3.0 candidate; v0.2.0 remains the latest published version.
+Production code uses only the Go standard library.
 
 ## Install
 
@@ -21,9 +23,10 @@ go get github.com/DaniDeer/go-filesink@v0.2.0
 The earlier v0.1.0 release remains available and supports the manual API with
 caller-managed maintenance.
 
-PR #36's unreleased v0.3.0 candidate also contains optional record-integrity
-and buffered-delivery APIs. They are not available from the published v0.2.0
-module or the install command shown here.
+The unreleased v0.3.0 candidate adds optional record-integrity and buffered
+delivery APIs. They are not available from the published v0.2.0 module or the
+install command shown here. See the [v0.3.0 release preparation](docs/release.md#v030-release-preparation-draft)
+for the candidate API and its limits.
 
 ## Quick start
 
@@ -87,12 +90,12 @@ does not call `Sync` or `Maintain`.
   recovery-comparison streams.
 - Use as an `io.Writer`, including with `slog.NewJSONHandler`.
 
-The E07 candidate API adds optional record-unit rollback and bounded native
-segment-aware buffering without changing the zero-value direct-delivery mode.
-Buffered `Write` acknowledgment means bytes were copied into sink-owned
-memory, not that they reached the file or durable storage. See the candidate
-contracts on the [usage](docs/usage.md) and [operations](docs/operations.md)
-pages; they are not part of v0.2.0.
+The unreleased v0.3.0 candidate adds optional record-unit rollback and bounded
+native segment-aware buffering without changing the zero-value direct-delivery
+mode. Buffered `Write` acknowledgment means bytes were copied into sink-owned
+memory, not that they reached the file or durable storage. See the accepted
+candidate contracts on the [usage](docs/usage.md) and
+[operations](docs/operations.md) pages; they are not part of v0.2.0.
 
 ## Operating limits
 

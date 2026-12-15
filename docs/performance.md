@@ -1,5 +1,23 @@
 # Performance and resource characterization
 
+## Accepted scope and remaining evidence
+
+The E07 delivery and integrity implementation measured below was accepted
+and merged through PR #36. The measurements remain tied to their recorded
+source revisions and are descriptive, not measurements of every later
+documentation-only main commit. They show mixed direct-mode results and a
+small-record buffering opportunity in the tested workloads, not universal
+improvement. No p99 or throughput release threshold was approved.
+
+Remaining workload candidates include record-mode identity/size verification
+metadata cost, active-file append blocking that can delay store-only
+maintenance, worst-case boundary metadata for many tiny Write units, and
+quadratic copying under repeated small partial buffer consumption. Extended
+native resource and long-duration measurements are incomplete; broad repeated
+8 MiB compression/recovery measurements were not completed. These are
+documented evidence limits, not demonstrated defects. See the deferred
+[roadmap](roadmap.md) and current [qualification](qualification.md).
+
 ## C6 comparison
 
 C6 compared historical Alternative A (`1967302ef97bb96c71a90aa9104a32a60843f774`,

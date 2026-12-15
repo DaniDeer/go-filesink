@@ -1,9 +1,9 @@
 # Concurrency and ownership
 
 This page describes the accepted C1–C4 synchronization model, managed
-maintenance, and the E07 candidate delivery changes on this feature branch. It
-does not promise lock-free operations, fairness, bounded latency, or bounded
-shutdown.
+maintenance, and the merged E07 delivery implementation. E07 is accepted on
+`main` for the unpublished v0.3.0 candidate; it does not promise lock-free
+operations, fairness, bounded latency, or bounded shutdown.
 
 ## Synchronization domains
 
