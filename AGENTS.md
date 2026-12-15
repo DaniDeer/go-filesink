@@ -13,6 +13,31 @@ known limitations. The open consumer integration design is
 [`docs/integration/go-logx.md`](docs/integration/go-logx.md); it does not
 authorize changes to go-logx or go-filesink's public API.
 
+## Declarative-first engineering
+
+For engineering infrastructure, packaging, configuration, deployment, and
+automation:
+
+- **DEC-01:** Prefer declarative Nix packages, derivations, configuration, and
+  native platform mechanisms over custom imperative infrastructure.
+- **DEC-02:** Evaluate existing tool capabilities before implementing custom
+  orchestration.
+- **DEC-03:** Prefer immutable build inputs, pinned dependencies, reproducible
+  environments, and deterministic outputs.
+- **DEC-04:** Prefer isolated build environments and explicit resource
+  ownership over custom locking and synchronization.
+- **DEC-05:** Keep shell scripts thin, focused, and maintainable. Use them
+  primarily for orchestration, verification, and integration where declarative
+  mechanisms are insufficient.
+- **DEC-06:** Before introducing substantial imperative infrastructure,
+  document why simpler declarative or native alternatives are insufficient.
+  Obtain owner approval for material architectural complexity.
+- **DEC-07:** Prefer reusable infrastructure patterns across repositories
+  without premature abstraction or unnecessary shared frameworks.
+
+These principles do not prohibit necessary imperative production logic,
+deterministic regression tests, or focused verification scripts.
+
 - Keep production dependencies in the Go standard library. Do not add a
   production dependency on logging or telemetry frameworks.
 - Keep `Write` format-neutral and preserve `io.Writer` compatibility. Zero

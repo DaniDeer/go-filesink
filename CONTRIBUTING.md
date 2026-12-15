@@ -35,6 +35,15 @@ Zensical UI assets. Zensical 0.1.6 copies those theme assets into the generated
 site, so preview and build do not stage files in the Markdown source tree or
 need a lifecycle wrapper.
 
+Run only one site-generating Zensical command at a time in a checkout. The
+build CLI has no output-directory option, and the repository's build and
+verification commands use the configured shared `site/` directory. Concurrent
+build, preview, or verification commands in the same checkout are unsupported:
+one clean build could replace output while another command is validating or
+serving it. Use independent checkouts for parallel documentation work. Hosted
+jobs already use separate workspaces. This project does not serialize local
+commands with a lock or process wrapper.
+
 ## Pinned toolchain and devcontainer updates
 
 Dependabot updates GitHub Actions weekly. The digest-pinned devcontainer base

@@ -165,33 +165,40 @@ itself is MIT-licensed under the root
 `70237cff28a47c53b39fc86feac7ca153538c5ec`. License selection is distinct
 from release-publication approval.
 
-PR #42 simplifies that Mermaid integration for review. Instead of staging a
-runtime file in `docs/` under a lock, the pinned Zensical UI derivation installs
-the exact Mermaid bundle alongside its patched JavaScript assets. Zensical
-0.1.6 copies packaged theme assets into generated sites; the documentation gate
-compares the output bundle, MIT license, and third-party notices byte-for-byte
-with the pinned runtime package. The candidate's strict build completed without
-changing the documentation source tree, and Chromium displayed the Mermaid
-concurrency diagram from the generated site. The preview remains available via
-the native Zensical `serve` command. This observation verifies the rendered
-diagram and local asset path; the screenshot was a desktop dark-theme view and
-does not establish mobile rendering. Hosted checks on the final candidate
-remain the PR acceptance evidence.
+PR #42 replaces source-tree staging with declarative package integration. The
+pinned Zensical UI derivation installs the exact Mermaid bundle alongside its
+patched JavaScript assets. Zensical 0.1.6 copies packaged theme assets into
+generated sites; the documentation gate compares the output bundle, MIT
+license, and third-party notices byte-for-byte with the pinned runtime package.
+The candidate build left the documentation source tree free of staged runtime
+assets. Chromium rendered the concurrency diagram from a nested generated-site
+page and requested the versioned runtime from the local site asset path. This
+was a desktop dark-theme view only and does not establish mobile rendering.
 
-For PR #42, the mounted Linux AMD64 checkout was validated with Nix 2.34.0
-and Go 1.26.12 using
-`nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`.
-All six local gates passed, including race-enabled tests at 90.3% statement
-coverage and the strict documentation gate. The generated Mermaid bundle,
-license, and third-party notices matched the pinned `mermaid-runtime` output
-byte-for-byte; the local loader URL is relative to Zensical's site root, which
-supports the configured Pages base path. The source checkout had no staged
-runtime asset; generated output stayed in the ignored `site/` directory. A
-local `nix run --no-update-lock-file path:.#zensical -- serve` preview served
-root and nested documentation routes;
-Chromium visibly rendered the concurrency diagram from the nested page. This
-was a desktop dark-theme inspection only. No native Windows or macOS execution
-is implied by this local packaging evidence.
+The local six-gate run was executed before commit creation with repository HEAD
+`7aa65ed300a5b29781d384fc8cb046ffc5e0c402` and the candidate's eight tracked
+changes in the worktree. Those exact tracked sources form tree
+`901c30e625295d2d5337bf77241c2cb6ecfa68c2`, later committed as
+`6d26099c42d95434ecbfdff911f7174c84116152`; there were no additional source
+changes in the tested checkout. The command was
+`nix develop --no-update-lock-file path:/repo# --command ./scripts/verify-all.sh`
+with Nix 2.34.0 and Go 1.26.12 on Linux AMD64. All six gates passed, race tests
+reported 90.3% statement coverage, lint reported zero issues, and native and
+Windows vulnerability analysis found no vulnerabilities. The opt-in bounded
+tmpfs test was not part of this documentation-tooling qualification.
+
+Hosted workflow [49592563855](https://github.com/DaniDeer/go-filesink/actions/runs/49592563855)
+on `6d26099c42d95434ecbfdff911f7174c84116152` passed canonical quality, Go
+1.26.2 compatibility, Linux ARM64, and Windows AMD64. Its macOS ARM64 job was
+**cancelled** after 15 minutes; this is not native macOS acceptance. Both CodeQL
+analyses passed. CodeRabbit reviewed that head and identified the shared
+`site/` output collision for concurrent local builds. Zensical 0.1.6's build
+help exposes no output-directory option; the current verification also checks
+paths under the configured `site/`. Concurrent site-generating commands in one
+checkout are therefore explicitly unsupported. Use separate checkouts for
+parallel work; no lock, process supervisor, or per-run staging is used. Hosted
+jobs have separate workspaces. This workflow qualifies only the named tree; every later PR revision needs
+its own hosted checks.
 
 ## Canonical engineering checks
 
