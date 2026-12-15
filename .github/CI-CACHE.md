@@ -68,10 +68,11 @@ content; the Zensical closure was about 277 MiB, with shared dependencies
 between outputs. NAR size is not the uploaded archive size. The action may
 include other reachable or unrooted paths under `/nix`, so the actual saved
 archive size must be read from its first trusted save. GitHub's current
-documentation states a default cache limit of 10 GB per repository. That
-limit can be increased: user-owned repositories can configure up to 10 TB;
-for organization-owned repositories, the maximum is set by organization or
-enterprise policy. Usage above the default is billable. Inactive caches are
+documentation states a default cache limit of 10 GB per repository. Repository
+administrators, organization owners, and enterprise owners can increase it;
+the documentation does not specify a universal higher maximum. The effective
+maximum depends on repository and organization or enterprise policy. Usage
+above the default is billable. Inactive caches are
 removed after seven days; when configured capacity is reached, GitHub evicts
 least-recently-used caches. Billing budgets can also make cache storage
 read-only when exceeded. The repository's configured cache limit and billing
@@ -106,14 +107,12 @@ is configured as optional so the normal Nix verification can proceed. The PR
 cannot populate the default-branch cache. Cache limits and eviction behavior
 are documented at [GitHub Actions cache usage limits](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#usage-limits-and-eviction-policy).
 
-After this change is merged, a successful `main` push or manually dispatched
-`main` run saves the cache after quality verification. Run the same workflow
-again on `main`, then on a PR with unchanged Nix inputs, and inspect the
-`Restore/save canonical Nix store` logs for an exact-key hit, restore/save
-duration, archive size, and whether Zensical is realized from the restored
-store. A relevant Nix-input change must produce a miss and a new exact key; a
-Go or Markdown-only change must hit the existing key. In all cases confirm
-that `Run canonical quality gate` executes all six gates.
+For a cache qualification run, inspect the `Restore/save canonical Nix store`
+logs for an exact-key hit or miss, restore/save duration, archive size, and
+whether Zensical is realized from the restored store. A relevant Nix-input
+change must produce a miss and a new exact key; a Go or Markdown-only change
+must hit the existing key. In all cases confirm that `Run canonical quality
+gate` executes all six gates.
 
 The measured empty-cache hosted baseline was workflow 49495707880, job
 152373052411, on commit `b0c450cc1c5cc7a40844a8722a9bbdf626d83a37`. The
@@ -123,9 +122,7 @@ about 4 seconds. The `nix develop` command began at 08:16:28 UTC and the
 development-shell hook ran at 08:17:02 UTC, about 34 seconds later. The
 Zensical derivation began building at 08:19:09 UTC and the executable started
 at 08:27:16 UTC, approximately 8m07s later; the actual clean site build then
-finished in 0.23 seconds. This run is the uncached baseline; warm-cache
-savings and compressed cache size remain unmeasured until trusted `main`
-population is available.
+finished in 0.23 seconds. This run is the uncached baseline.
 
 The local closure estimate used `nix path-info -r --json .#toolchain
 .#zensical .#mermaid-runtime` on the mounted `x86_64-linux` checkout with
@@ -133,3 +130,46 @@ Nix 2.34.0 and the unchanged flake lock. It totals about 1.84 GB of NAR
 content across 184 paths. The hosted baseline installer log selected Nix
 2.36.0; the cache key reads the installed version at runtime so a Nix change
 does not reuse a cache under the old compatibility identity.
+
+## First trusted-main population
+
+After PR #37 merged, main commit
+`107f78811743a0940d4fb727cd4987f54844468f` (tree
+`f6550647e06741ba9fdc0a314ef196f678907c05`) ran workflow
+[49509792209](https://github.com/DaniDeer/go-filesink/actions/runs/49509792209).
+The Canonical Quality Gate was successful and ran all six gates; native Linux
+ARM64, Windows AMD64, macOS ARM64, and Go 1.26.2 compatibility jobs also
+passed. The subsequent Pages deployment succeeded. The CodeQL workflow
+[49509791583](https://github.com/DaniDeer/go-filesink/actions/runs/49509791583)
+also succeeded.
+
+The canonical job had an exact-key cold miss at 09:38:27 UTC. It built the
+locked environment, ran all verification gates, then created the first
+trusted-main archive for key
+`nix-devshell-v1-Linux-X64-ubuntu-24.04-2.36.0-95b65daf4f2a4a5597754365f3d7a3badfbff979d7294ef9e0fe9cb2002763cf`.
+The Nix store reported 5,299,799,408 bytes of reachable NAR content. The
+uploaded cache archive was 1,591,729,578 bytes (about 1.48 GiB); the cache
+action logged the save attempt at 09:47:13 UTC and completion at 09:47:33 UTC.
+This size is the observed archive for this run, not a guaranteed size for
+future keys. The successful run took about 9m15s for the canonical job, with
+the six-gate command taking about 8m09s in this workflow log.
+
+This was a cold build and save, not a warm restore. It establishes first
+population and archive size only. Exact-key restore time, Zensical reuse after
+restore, and net CI time saved remain unmeasured. No cache-size optimization
+is justified by this single archive; first measure a warm main run against
+the cold baseline. The repository's configured cache budget remains
+unverified. Current GitHub documentation describes 10 GB as the default
+repository limit and says repository administrators, organization owners, or
+enterprise owners can increase it; it does not specify a universal higher
+maximum. The effective maximum depends on repository and organization or
+enterprise policy. See the [usage limits and eviction
+policy](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#usage-limits-and-eviction-policy).
+
+To collect the next trusted warm measurement, an owner can run the existing
+**CI** workflow manually from the `main` branch in GitHub Actions. In
+**Restore/save canonical Nix store**, verify the exact key above is restored,
+record restore duration and the realized Zensical path, and confirm the full
+six-gate command still executes. Compare total job duration with the cold
+workflow above. A pull request with unchanged Nix inputs can then confirm
+read-only restoration; it cannot save or replace the trusted-main archive.

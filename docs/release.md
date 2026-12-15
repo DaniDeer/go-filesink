@@ -104,6 +104,249 @@ The v0.1.0 release, tag, and historical qualification remain unchanged; see
 [its release record](https://github.com/DaniDeer/go-filesink/releases/tag/v0.1.0)
 and the [historical v0.1.0 API reference](https://pkg.go.dev/github.com/DaniDeer/go-filesink@v0.1.0).
 
+## v0.3.0 release preparation draft
+
+**Status: unpublished candidate.** The E07 implementation was accepted and
+merged in PR #36. The current preparation baseline is main
+`107f78811743a0940d4fb727cd4987f54844468f`, tree
+`f6550647e06741ba9fdc0a314ef196f678907c05`. This is a release-preparation
+reference, not the final tag target: the reviewed documentation PR must first
+merge, and the owner must separately approve publication. Do not install
+`@v0.3.0` or claim module verification until the tag exists.
+
+### Proposed release notes
+
+**go-filesink v0.3.0** adds optional record-integrity delivery and bounded
+segment-aware buffering while preserving direct `io.Writer` stream delivery
+as the zero-value default.
+
+#### Added
+
+- `WriteModeRecord` treats each `Write` call as one format-neutral unit and
+  attempts verified in-process rollback after a partial append. If ownership,
+  size, or rollback cannot be proved, the sink fails closed with `ErrFailed`.
+- `BufferPolicy` provides bounded sink-owned buffering, and `Flush` requests
+  delivery without requesting synchronization. A positive `MaxDelay` enables
+  an instance-local timed delivery worker. Capacity and time scheduling do
+  not promise a delivery deadline.
+- `DeliveryDiagnostics` provides a bounded snapshot of failed buffered
+  delivery attempts. Its count is not a lost-record or lost-byte count.
+- Existing explicit and managed maintenance APIs remain available on the
+  same `Sink` lifecycle. Delivery and maintenance workers are separate and
+  are stopped and joined by `Close`.
+
+#### Compatibility and operation
+
+- Module path remains `github.com/DaniDeer/go-filesink`; minimum Go version is
+  1.26.2. Production dependencies remain standard-library-only.
+- Keyed `Config` literals remain source-compatible. Adding exported fields can
+  break external unkeyed composite literals; convert those to keyed literals.
+- Memory acknowledgment is not file delivery. `Flush` is not `Sync`; `Sync`
+  requests synchronization only after pending delivery succeeds. Automatic
+  rotation may synchronize the outgoing segment.
+- Record rollback is an in-process integrity mechanism, not transactional
+  crash atomicity. There is no automatic startup record repair or universal
+  power-loss durability guarantee. Buffered data still pending at `Close` is
+  discarded only with an observable final-delivery error.
+- Conservative filesystem ownership, hard-link publication, trusted parent
+  directory, maintenance scheduling, storage capacity, and platform
+  limitations remain as documented. No physical quota, bounded latency,
+  fairness, universal performance improvement, or comprehensive leak-freedom
+  claim is made.
+
+#### Qualification
+
+The merged implementation passed the canonical six-gate workflow, Go 1.26.2
+compatibility, native Linux ARM64, Windows AMD64, and macOS ARM64 checks on
+main workflow [49509792209](https://github.com/DaniDeer/go-filesink/actions/runs/49509792209).
+The race suite reported 90.3% statement coverage. The opt-in bounded-storage
+test was skipped on this run because its explicit private-tmpfs
+acknowledgement was not set. Earlier E07 byte-exhaustion tests passed in the
+verified private Linux tmpfs for direct append, record rollback, buffered
+suffix recovery, and gzip-stage cases; the bounded inode-exhaustion subtest
+was skipped because a safely bounded inode mount was unavailable. Extended
+native resource and long-duration measurements, and broad repeated 8 MiB compression/recovery performance
+measurements, remain incomplete. Paired performance results are descriptive
+and do not establish universal improvement. See the
+[qualification](qualification.md) and [performance](performance.md) records.
+
+### Post-publication v0.3.0 verification
+
+After the owner publishes the exact tag, repeat the disposable-consumer and
+distribution procedure below with `version=v0.3.0`; before then, retain the
+published v0.2.0 examples as historical evidence. Use the same TLS and
+checksum settings, fresh external module directory and module cache, and
+`GOWORK=off`, `GOTOOLCHAIN=local`. Do not add a `replace` directive or a
+`,direct` fallback. Verify the exact selected version, `go mod verify`, module
+proxy `.info`, `.mod`, and `.zip` responses, checksum-database lookup and tile,
+`Sum`, `GoModSum`, ZIP size and SHA-256. Keep direct checksum database traffic
+distinct from direct VCS module retrieval.
+
+In the consumer module, use the exact published version and assert selection:
+
+```sh
+version=v0.3.0
+go get "github.com/DaniDeer/go-filesink@$version"
+test "$(go list -m -f '{{.Version}}' github.com/DaniDeer/go-filesink)" = "$version"
+go mod verify
+```
+
+In that consumer, compile and run a small public-API acceptance program that:
+
+1. Uses default direct stream mode and `WriteModeRecord`, checking accepted
+   byte counts and exact file bytes for each.
+2. Uses `BufferPolicy{MaxBytes: 8192}` with record mode, checks that `Write`
+   acknowledges the full copied unit, calls `Flush`, then `Sync`, and verifies
+   exact bytes after `Close`.
+3. Writes a structured record through `slog.NewJSONHandler` with the generated
+   time attribute removed, then compares the exact JSON line.
+4. Acquires another sink with `OpenManaged` and a positive interval, writes and
+   closes it, then reads `DeliveryDiagnostics` and
+   `MaintenanceDiagnostics` after `Close`. Require zero counts and nil
+   retained errors for this no-failure smoke path; verify the exact file
+   contents. Do not claim that this waits for a scheduled maintenance pass.
+
+Also verify that the downloaded `go.mod` reports the module identity and Go
+1.26.2 minimum with no production requirements; check the version-specific
+Go Reference page for `WriteModeRecord`, `BufferPolicy`, `Flush`,
+`DeliveryDiagnostics`, `OpenManaged`, `MaintenanceDiagnostics`, and the MIT
+license. Indexing may lag publication; record pending status rather than
+recreating a tag. Do not repeat the internal fault-injection campaign in this
+consumer smoke program.
+
+This program is the public-API portion of that procedure; run it from the
+disposable consumer module after acquiring the exact tag with `go get`:
+
+```go
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"log/slog"
+
+	filesink "github.com/DaniDeer/go-filesink"
+)
+
+func writeAndClose(sink *filesink.Sink, want []byte, flush, syncFile bool) error {
+	n, err := sink.Write(want)
+	if err == nil && n != len(want) {
+		err = fmt.Errorf("Write accepted %d of %d bytes", n, len(want))
+	}
+	if err == nil && flush {
+		err = sink.Flush()
+	}
+	if err == nil && syncFile {
+		err = sink.Sync()
+	}
+	return errors.Join(err, sink.Close())
+}
+
+func checkFile(path string, want []byte) error {
+	got, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("%s: got %q, want %q", path, got, want)
+	}
+	return nil
+}
+
+func run() error {
+	for name, mode := range map[string]filesink.WriteMode{
+		"stream": filesink.WriteModeStream,
+		"record": filesink.WriteModeRecord,
+	} {
+		path := name + ".log"
+		want := []byte(name + " direct\n")
+		sink, err := filesink.Open(filesink.Config{Filename: path, WriteMode: mode})
+		if err != nil {
+			return err
+		}
+		if err := writeAndClose(sink, want, false, false); err != nil {
+			return err
+		}
+		if err := checkFile(path, want); err != nil {
+			return err
+		}
+	}
+
+	bufferedWant := []byte("buffered record\n")
+	buffered, err := filesink.Open(filesink.Config{
+		Filename: "buffered.log", WriteMode: filesink.WriteModeRecord,
+		Buffer: filesink.BufferPolicy{MaxBytes: 8192},
+	})
+	if err != nil {
+		return err
+	}
+	if err := writeAndClose(buffered, bufferedWant, true, true); err != nil {
+		return err
+	}
+	if d := buffered.DeliveryDiagnostics(); d.Count != 0 || d.First != nil || d.Last != nil {
+		return fmt.Errorf("unexpected delivery diagnostics: %+v", d)
+	}
+	if err := checkFile("buffered.log", bufferedWant); err != nil {
+		return err
+	}
+
+	jsonWant := []byte("{\"level\":\"INFO\",\"msg\":\"slog smoke\",\"request\":7}\n")
+	jsonSink, err := filesink.Open(filesink.Config{
+		Filename: "slog.jsonl", WriteMode: filesink.WriteModeRecord,
+	})
+	if err != nil {
+		return err
+	}
+	handler := slog.NewJSONHandler(jsonSink, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			if attr.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return attr
+		},
+	})
+	record := slog.NewRecord(time.Unix(1, 0), slog.LevelInfo, "slog smoke", 0)
+	record.AddAttrs(slog.Int("request", 7))
+	if err := handler.Handle(context.Background(), record); err != nil {
+		return errors.Join(err, jsonSink.Close())
+	}
+	if err := jsonSink.Close(); err != nil {
+		return err
+	}
+	if err := checkFile("slog.jsonl", jsonWant); err != nil {
+		return err
+	}
+
+	managedWant := []byte("managed\n")
+	managed, err := filesink.OpenManaged(filesink.Config{Filename: "managed.log"}, time.Hour)
+	if err != nil {
+		return err
+	}
+	if err := writeAndClose(managed, managedWant, false, false); err != nil {
+		return err
+	}
+	if d := managed.DeliveryDiagnostics(); d.Count != 0 || d.First != nil || d.Last != nil {
+		return fmt.Errorf("unexpected delivery diagnostics after Close: %+v", d)
+	}
+	if d := managed.MaintenanceDiagnostics(); d.Count != 0 || d.First != nil || d.Last != nil {
+		return fmt.Errorf("unexpected maintenance diagnostics after Close: %+v", d)
+	}
+	return checkFile("managed.log", managedWant)
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+```
+
 ## Reusable post-publication verification
 
 Use this procedure only after a release tag is published. Set `version` to the
