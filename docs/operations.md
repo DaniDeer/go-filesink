@@ -15,7 +15,7 @@ acquiring the active file.
 | --- | --- |
 | `Write(p)` | With zero buffer capacity, returns the file API's accepted prefix. With buffering, complete `Write` units are copied into sink-owned bounded memory and acknowledged before file delivery; an oversized unit bypasses the buffer and returns the file API count. Record mode attempts verified rollback of a partial unit. No mode replays accepted file bytes. |
 | `Flush()` | Candidate E07 API. Delivers pending buffered units to the active file without separately synchronizing the active file. If delivery triggers automatic rotation, the outgoing segment is synchronized as part of that rotation. In direct mode it performs no file write, while still applying lifecycle and terminal-health checks. |
-| `Sync()` | Delivers pending buffered units first, then requests active-file synchronization. It does not sync directory metadata. |
+| `Sync()` | Delivers pending buffered units first, then requests active-file synchronization. It holds `activeMu` to keep the owned handle stable, checks terminal health under `storeMu` before and after the OS call, and does not hold `storeMu` across that call. It does not sync directory metadata. |
 | `Rotate()` | Delivers pending buffered units first. Delivery may itself rotate one or more completed units before a later delivery error; such an error prevents only this explicit rotation from starting. Otherwise it syncs and publishes a nonempty active segment using no-replace publication, then acquires a replacement. Empty rotation is a no-op. It does not run maintenance. |
 | `Maintain()` | Synchronously recovers recognized interrupted gzip states, compresses eligible members of the finite initial work set, validates final inventory, applies retention, and returns the final policy result. It is single-flight per sink. It does not flush active buffered units. |
 | `OpenManaged(config, interval)` | Acquires the same `*Sink` as `Open`, then schedules a synchronous `Maintain` after each fixed delay. The interval must be positive. The first pass starts after one interval; each later delay starts after the preceding scheduled pass completes. |
@@ -131,6 +131,8 @@ errors.
 
 Long compression and interrupted gzip comparison run outside both operation
 locks, allowing `Write`, `Sync`, and `Rotate` to progress during those streams.
+`Sync` also releases `storeMu` while the OS synchronizes the active handle, so
+store-only maintenance transitions are not held behind that syscall.
 Setup, identity scans, publication, cleanup, and final retention still
 serialize and can delay active operations. Large archive inventories increase
 validation cost. No fairness, latency, shutdown-time, or overload bound is

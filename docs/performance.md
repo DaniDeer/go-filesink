@@ -278,14 +278,17 @@ for procs in 1 2; do
 done
 ```
 
-Candidate-only delivery, JSON, rotation, and `BenchmarkFilesink` paths used
-five 10,000-operation runs at each `GOMAXPROCS` value:
+Candidate-only delivery, JSON, and rotation paths used five 10,000-operation
+runs at each `GOMAXPROCS` value. The broad `BenchmarkFilesink` benchmark is
+not included: after its fixture was corrected to create the archive root
+before `Open`, a one-iteration retention smoke passed, while the 10,000-run
+suite was stopped before the expensive 8 MiB compression/recovery cases.
 
 ```sh
 for procs in 1 2; do
   (cd /tmp/go-filesink-e07 && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS="$procs" \
     go test -run '^$' \
-    -bench '^(BenchmarkDeliveryPaths|BenchmarkDeliveryConcurrent|BenchmarkJSONDeliveryPaths|BenchmarkSegmentAwareRotation|BenchmarkFilesink)$' \
+    -bench '^(BenchmarkDeliveryPaths|BenchmarkDeliveryConcurrent|BenchmarkJSONDeliveryPaths|BenchmarkSegmentAwareRotation)$' \
     -benchmem -count=5 -benchtime=10000x .)
 done
 ```
@@ -393,3 +396,144 @@ the partial-compaction benchmark. Its `SHA256SUMS` file has SHA-256
 incomplete exploratory runs are separated under `incomplete/` and are
 excluded from the reported tables. No private raw measurements are in the
 public repository.
+
+## E07.5 final hardening source follow-up
+
+The paired compatibility measurements were repeated after the focused
+production correction that routed ordinary direct delivery through
+`writeDirectLocked` and separated the delivery worker's permanent stop signal
+from coalesced pending-state notifications. The baseline is the published
+v0.2.0 commit/tree above. Candidate production source is commit
+`809d08c1cfd3c77530469f32d80f42293f6f0c0d`, tree
+`9025b060b5dc3ed03b712e9bb178b496d9ec2570`. The measured checkout is PR #36
+head `40fa7e456890191c9ae82e10c4a0767b4a813a5a`, tree
+`110a3272116abee4252a84ea1545ed143b74a54e`; its later benchmark-fixture
+change creates the owned archive root before acquisition. Production Go files
+are identical between the candidate source commit and measured head.
+
+The common harness hash is unchanged:
+`delivery_compat_benchmark_test.go`, SHA-256
+`5775a592429f5c57747df51c6a4720b3b02b1c7e4c5037486c5658f6454025eb`.
+Measurements used the same locked Nix/Go and Linux container conditions
+recorded above, five alternating candidate-then-baseline runs of 10,000
+operations for each direct workload at `GOMAXPROCS=1` and `2`, plus five
+candidate-only path runs at each setting. They were not race-instrumented.
+Each paired run verified accepted-byte totals and exact resulting bytes.
+
+Reproduce the paired direct workload from the measured source identities as
+follows (the candidate fixture creates archive roots before acquisition):
+
+```sh
+git worktree add --detach /tmp/go-filesink-v020 f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d
+git worktree add --detach /tmp/go-filesink-e07 40fa7e456890191c9ae82e10c4a0767b4a813a5a
+cp /tmp/go-filesink-e07/delivery_compat_benchmark_test.go /tmp/go-filesink-v020/
+for procs in 1 2; do
+  for round in 1 2 3 4 5; do
+    for checkout in /tmp/go-filesink-e07 /tmp/go-filesink-v020; do
+      (cd "$checkout" && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS="$procs" \
+        go test -run '^$' \
+        -bench '^(BenchmarkCompatDelivery|BenchmarkCompatConcurrentDirect|BenchmarkCompatJSONDirect)$' \
+        -benchmem -count=1 -benchtime=10000x .)
+    done
+  done
+done
+```
+
+The candidate-only delivery and rotation path selection shown earlier omits
+`BenchmarkFilesink`: the measured bounded run uses those focused benchmarks.
+The one-iteration retention smoke is not a five-run performance result. The
+10,000-iteration aggregate maintenance benchmark was stopped before the
+repeated compression/recovery cases, so those cases are not supported by this
+follow-up.
+
+Paired direct-write and JSON run-average `ns/op` medians (observed range over
+five runs):
+
+| Workload | GOMAXPROCS | v0.2.0 | Candidate |
+| --- | ---: | ---: | ---: |
+| 128 B direct | 1 | 929 (626–1,259) | 593 (581–949) |
+| 1 KiB direct | 1 | 1,062 (1,021–3,961) | 1,023 (916–1,343) |
+| 4 KiB direct | 1 | 2,345 (2,207–14,333) | 3,002 (2,132–4,277) |
+| 128 B direct | 2 | 714 (578–887) | 606 (586–1,032) |
+| 1 KiB direct | 2 | 1,402 (984–1,687) | 1,120 (1,013–1,694) |
+| 4 KiB direct | 2 | 2,618 (2,151–3,185) | 2,205 (2,080–2,263) |
+| `slog.JSONHandler` direct | 1 | 1,254 (915–1,859) | 915 (852–1,222) |
+| `slog.JSONHandler` direct | 2 | 1,199 (916–1,807) | 1,033 (877–1,306) |
+
+The 4 KiB, one-processor candidate median is higher, with substantial overlap
+and a large baseline outlier. Other medians move in both directions. The
+five-run ranges do not establish a consistent regression or statistically
+significant change. They also do not demonstrate universal superiority.
+Concurrent direct runs likewise vary in both directions. Median average
+`ns/op` for 1 KiB writes (observed range across five runs):
+
+| GOMAXPROCS | Producers | v0.2.0 | Candidate |
+| ---: | ---: | ---: | ---: |
+| 1 | 1 | 1,183 (1,102–2,230) | 1,045 (961–1,727) |
+| 1 | 4 | 1,201 (941–2,728) | 1,018 (932–1,160) |
+| 1 | 16 | 1,201 (899–10,535) | 909 (846–1,309) |
+| 2 | 1 | 1,155 (1,003–1,664) | 1,008 (970–1,509) |
+| 2 | 4 | 1,415 (1,360–2,309) | 1,474 (1,393–1,746) |
+| 2 | 16 | 1,642 (1,300–2,116) | 1,788 (1,290–2,235) |
+
+The ranges overlap and shared-guest outliers are large, so these rows do not
+establish a consistent concurrency regression. The active/store serialization
+required for terminal-health and identity ownership remains a deliberate
+safety cost. All paired direct-write and concurrent-write points reported
+0 B/op and 0 allocs/op; JSON encoding results are reported with the same
+benchmark allocation fields in the private logs.
+
+These direct-delivery results are tied to the `809d08c` production source
+revision. The later `6b42e6d` change affects the `Sync` lock boundary only;
+its focused Sync comparison follows below. The direct Write implementation
+and benchmark paths are unchanged by that correction.
+
+A later review correction changed only the `Sync` lock boundary. Candidate
+source commit `6b42e6d332a1ee5b1547c07d1e896c3a57e7f24e` (tree
+`25b925813f37e7d920bd56455c0bc639d6d9a1ba`) releases `storeMu` during the OS
+sync call while retaining `activeMu`, then rechecks terminal health. Paired
+`BenchmarkFilesink/Sync` measurements on this source and the same v0.2.0
+baseline used five alternating runs of 100 syncs at `GOMAXPROCS=1`:
+
+| Workload | v0.2.0 median (range) | Candidate median (range) |
+| --- | ---: | ---: |
+| Explicit `Sync` | 507 us (457–557) | 450 us (439–643) |
+
+The ranges overlap and the shared guest is noisy; this small targeted run is
+descriptive and does not establish a speedup. It does not measure storage
+durability beyond the sync call's platform contract. Reproduction used the
+exact revisions and command shown below, alternating the checkout order for
+five rounds.
+
+```sh
+git worktree add --detach /tmp/go-filesink-v020 f2f037f0eb8cb5232137b9a3bf565fb17e1eac2d
+git worktree add --detach /tmp/go-filesink-sync 6b42e6d332a1ee5b1547c07d1e896c3a57e7f24e
+for round in 1 2 3 4 5; do
+  for checkout in /tmp/go-filesink-sync /tmp/go-filesink-v020; do
+    (cd "$checkout" && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 \
+      go test -run '^$' -bench '^BenchmarkFilesink/Sync$' \
+      -benchmem -count=1 -benchtime=100x .)
+  done
+done
+```
+
+For candidate 1 KiB workloads, five-run medians at `GOMAXPROCS=1` / `2` were:
+direct stream 925 / 943 ns/op; direct record rollback 3,474 / 4,023 ns/op;
+native buffer acknowledgment 359 / 540 ns/op; native buffered completion 360 /
+506 ns/op; and native record-buffer completion 602 / 635 ns/op. These are
+distinct timing boundaries: acknowledgment excludes the final explicit
+`Flush` but can include capacity-triggered delivery; completion includes the
+final `Flush`; neither requests `Sync`. Record-mode costs include verification
+and rollback bookkeeping. They are workload-specific observations, not
+latency targets.
+
+The corrected benchmark fixture was smoke-tested for retention at one
+iteration. The broad `BenchmarkFilesink` run was intentionally stopped before
+the repeated 8 MiB compression/recovery cases; those results are unsupported
+by this follow-up and are not represented in the tables. The successful raw
+logs, stopped/failed exploratory logs, provenance, and SHA-256 manifest are
+retained privately at `/workspace/gfsc6-private/e075-hardening-40fa7e4`.
+The private `SHA256SUMS` manifest SHA-256 is
+`74066f54cc2644a3b54bedbfd93a830d0ef2b20c383cd7a2ec926cd546e7f36c`.
+Only successful bounded runs inform the results above. The shared-host ranges
+remain descriptive measurements, not confidence intervals.

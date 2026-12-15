@@ -10,7 +10,7 @@ shutdown.
 | Domain | Owns | Rules |
 | --- | --- | --- |
 | Lifecycle (`lifeMu`) | Open/closing/closed state, admission, admitted-operation count, single-flight `Maintain`, maintenance and delivery diagnostic snapshots, cached `Close` result, worker handles. | Released before filesystem work, timer waits, or worker joins. `Close` closes admission, wakes queued maintenance callers, stops/joins enabled workers, drains admitted work, and publishes one cleanup result. |
-| Active (`activeMu`) | Active handle, canonical path, accepted size, optional bounded delivery bytes and write-unit boundaries. | Serializes `Write`, `Flush`, `Sync`, `Close` cleanup, and the complete rotation transaction. A failed delivery records diagnostics under `lifeMu` before releasing `activeMu`. |
+| Active (`activeMu`) | Active handle, canonical path, accepted size, optional bounded delivery bytes and write-unit boundaries. | Serializes `Write`, `Flush`, `Sync`, `Close` cleanup, and the complete rotation transaction. `Sync` retains this lock while the OS synchronizes the owned handle, but releases `storeMu` around that call. A failed delivery records diagnostics under `lifeMu` before releasing `activeMu`. |
 | Store (`storeMu`) | Published active identity and terminal health, archive root and marker, sequence, reservations and archive namespace state. | Maintenance validates current identities here. The only nested order is active then store. |
 
 ```mermaid
@@ -40,6 +40,13 @@ default stream mode, ordinary non-rotating `Write` and `Sync` use an in-memory
 health check and add no path identity syscalls. Record mode performs identity
 and size validation before a write so a partial append can be rolled back
 safely.
+
+`Sync` checks terminal health under `storeMu`, releases it for the potentially
+slow active-file synchronization while retaining `activeMu`, then checks
+terminal health again before returning. Thus a blocked OS sync does not hold
+the archive/store lock across the syscall; maintenance can perform store-only
+phases while the already-owned active handle is being synchronized. A
+concurrent terminal failure observed at completion is returned to the caller.
 
 `Open` with `Buffer.MaxDelay == 0` creates no delivery scheduling resources.
 A positive `Buffer.MaxDelay` starts one instance-local delivery timer after
