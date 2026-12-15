@@ -251,6 +251,33 @@ The harness validates accepted byte totals and exact stored bytes. Values are
 Go run-average `ns/op`, not per-write percentiles. The shared guest produced
 outliers; these are descriptive medians and ranges, not significance tests.
 
+The paired compatibility measurements were run in each exact source checkout
+with the same `delivery_compat_benchmark_test.go` file and alternating
+candidate/baseline rounds. The two values of `GOMAXPROCS` were run separately:
+
+```sh
+GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
+  -bench '^(BenchmarkCompatDelivery|BenchmarkCompatConcurrentDirect|BenchmarkCompatJSONDirect)$' \
+  -benchmem -count=5 -benchtime=10000x .
+```
+
+The candidate-only delivery, JSON, rotation, and `BenchmarkFilesink` paths
+used:
+
+```sh
+GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
+  -bench '^(BenchmarkDeliveryPaths|BenchmarkDeliveryConcurrent|BenchmarkJSONDeliveryPaths|BenchmarkSegmentAwareRotation|BenchmarkFilesink)$' \
+  -benchmem -count=5 -benchtime=10000x .
+```
+
+The in-memory partial-compaction case used five 100-drain repetitions at
+`GOMAXPROCS=1`:
+
+```sh
+GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMAXPROCS=1 go test -run '^$' \
+  -bench '^BenchmarkPartialBufferCompaction$' -benchmem -count=5 -benchtime=100x .
+```
+
 ### Paired direct writes and JSON delivery
 
 Median average `ns/op` (range across five runs), baseline then candidate:
