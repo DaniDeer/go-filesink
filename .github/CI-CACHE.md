@@ -68,17 +68,16 @@ content; the Zensical closure was about 277 MiB, with shared dependencies
 between outputs. NAR size is not the uploaded archive size. The action may
 include other reachable or unrooted paths under `/nix`, so the actual saved
 archive size must be read from its first trusted save. GitHub's current
-documentation states a default cache limit of 10 GB per repository. Repository
-administrators, organization owners, and enterprise owners can increase it;
-the documentation does not specify a universal higher maximum. The effective
-maximum depends on repository and organization or enterprise policy. Usage
-above the default is billable. Inactive caches are
-removed after seven days; when configured capacity is reached, GitHub evicts
-least-recently-used caches. Billing budgets can also make cache storage
-read-only when exceeded. The repository's configured cache limit and billing
-budget were not independently verified. The exact-key, single-platform design
-limits relevant variants; no action-driven purging or Nix garbage collection
-is configured.
+documentation states a default cache limit of 10 GB per repository. User-owned
+repositories can configure up to 10 TB; organization-owned limits are set by
+organization policy, and enterprise-owned limits by enterprise policy. Usage
+above the 10 GB default is billable when used. Inactive caches are removed
+after seven days; when configured capacity is reached, GitHub evicts
+least-recently-used caches. If configured Actions or Actions Cache Storage
+budgets are exceeded, cache storage can become read-only. The repository's
+configured cache limit and billing budget were not independently verified.
+The exact-key, single-platform design limits relevant variants; no
+action-driven purging or Nix garbage collection is configured.
 
 ## Scope decisions
 
@@ -160,10 +159,9 @@ restore, and net CI time saved remain unmeasured. No cache-size optimization
 is justified by this single archive; first measure a warm main run against
 the cold baseline. The repository's configured cache budget remains
 unverified. Current GitHub documentation describes 10 GB as the default
-repository limit and says repository administrators, organization owners, or
-enterprise owners can increase it; it does not specify a universal higher
-maximum. The effective maximum depends on repository and organization or
-enterprise policy. See the [usage limits and eviction
+repository limit; user-owned repositories can configure up to 10 TB, while
+organization and enterprise maxima depend on their respective policies.
+Storage above the default is billable when used. See the [usage limits and eviction
 policy](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#usage-limits-and-eviction-policy).
 
 To collect the next trusted warm measurement, an owner can run the existing
